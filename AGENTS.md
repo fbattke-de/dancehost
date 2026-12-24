@@ -43,7 +43,7 @@ This project does not use EAS (no Expo or Apple developer account). Builds are l
 
 - If `AGENTS.local.md` exists, read it too: it holds the notes for this computer (release commands, tool locations, when to ask before building or deploying). It is ignored by git. Keep names, personal paths and machine details there, never in committed files.
 - Android APK: `./build-android.sh` (no Expo account). `NO_CLIENT_ID=1 ./build-android.sh` leaves out the built-in Spotify Client ID.
-- Web: `npx expo export --platform web` → `dist/`, which can go to any static host.
+- Web: `npm run build:web` → `dist/`, which can go to any static host.
 - App version: `src/version.ts` and `app.json`.
 - User guide: edit only `docs/user-guide.html`, then run `npm run guide` and commit `docs/user-guide.md` and `docs/guide-images/` with it.
 - Own build settings (Spotify Client ID, signing key path) go in `build.local.env`, ignored by git; `build.local.env.example` explains them. Never put a Client ID into committed files.

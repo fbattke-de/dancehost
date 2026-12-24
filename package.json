@@ -48,7 +48,7 @@
     "web": "expo start --web",
     "test": "tsx --test src/engine/*.test.ts && node test/run.mjs",
     "typecheck": "tsc --noEmit",
-    "build:web": "node scripts/gen-guide.mjs && expo export --platform web",
+    "build:web": "node scripts/gen-guide.mjs && expo export --platform web && node scripts/fix-web-assets.mjs",
     "serve:web": "node serve-web.mjs",
     "guide": "node scripts/gen-guide.mjs",
     "postinstall": "node scripts/gen-guide.mjs",

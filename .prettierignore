@@ -1,0 +1,5 @@
+src/guide/
+dist/
+android/
+ios/
+modules/spotify-app-remote/android/build/

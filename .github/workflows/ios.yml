@@ -1,0 +1,83 @@
+# Builds the native iOS app on a GitHub Mac (no own Mac needed). Runs for every release
+# (release.yml), or start it from the Actions tab ("Run workflow"). It does not run on every push, because in a
+# private repo Mac minutes count 10x against the free Actions minutes.
+#
+# Result: an UNSIGNED DanceHost-<version>.ipa attached to the run as "DanceHost-ipa".
+# An iPhone only installs signed apps, so sign it while installing with a sideloading tool
+# (Sideloadly or AltStore with a free Apple ID: app expires after 7 days; or a paid Apple
+# Developer account: 1 year). See docs/ios-build.md.
+#
+# Optional repository variable (Settings > Secrets and variables > Actions > Variables):
+#   SPOTIFY_CLIENT_ID  Client ID of your Spotify app, built into the app. Without it the login screen asks for one.
+name: iOS app
+
+on:
+  workflow_dispatch:
+    inputs:
+      with_client_id:
+        description: "Build the Client ID from the variable SPOTIFY_CLIENT_ID into the app"
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      with_client_id:
+        type: boolean
+        default: false
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-26   # Expo SDK 58 needs Xcode 26.4 or newer
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Client ID
+        if: inputs.with_client_id && vars.SPOTIFY_CLIENT_ID != ''
+        env:
+          SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
+        run: echo "EXPO_PUBLIC_PRESET_CLIENT_ID=$SPOTIFY_CLIENT_ID" > .env.local
+
+      - run: ./scripts/fetch-spotify-ios-sdk.sh
+      - run: npx expo prebuild -p ios --no-install
+      - run: cd ios && pod install
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          WS=$(ls -d ios/*.xcworkspace | head -1)
+          SCHEME=$(basename "$WS" .xcworkspace)
+          xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/DanceHost.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            archive | tail -n 200
+
+      - name: Package IPA
+        run: |
+          V=$(node -p "require('./app.json').expo.version")
+          mkdir -p Payload
+          cp -R "$RUNNER_TEMP"/DanceHost.xcarchive/Products/Applications/*.app Payload/
+          zip -qry "DanceHost-$V-unsigned.ipa" Payload
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: DanceHost-ipa
+          path: DanceHost-*.ipa
+          if-no-files-found: error
+          retention-days: 30

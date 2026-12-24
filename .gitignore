@@ -1,0 +1,70 @@
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+# generated native folders
+/ios
+/android
+
+# web export, APKs
+*.apk
+
+# Spotify Android SDK, downloaded by scripts/fetch-spotify-android-sdk.sh
+/modules/spotify-app-remote/android/libs/
+
+# Spotify iOS SDK, downloaded by scripts/fetch-spotify-ios-sdk.sh
+/modules/spotify-app-remote/ios/SpotifyiOS.xcframework/
+
+# built by Gradle inside local modules
+modules/*/android/build/
+
+# generated from docs/user-guide.html by scripts/gen-guide.mjs (runs on npm install)
+public/guide.html
+src/guide/guideHtml.native.ts
+
+# notes for this computer only (see AGENTS.md)
+AGENTS.local.md
+
+# own build settings: Client ID, signing key (see build.local.env.example)
+build.local.env
+
+# Android signing key
+signing/
+
+# release scripts for one computer
+/publish.sh
+/deploy-cloudflare.sh

@@ -1,0 +1,53 @@
+{
+  "expo": {
+    "name": "DanceHost",
+    "slug": "spotifyparty",
+    "version": "0.83",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.spotifyparty.mobile",
+      "infoPlist": {
+        "LSApplicationQueriesSchemes": [
+          "spotify"
+        ],
+        "UIBackgroundModes": [
+          "audio"
+        ]
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#15131F",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "app.spotifyparty.mobile"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "output": "single",
+      "name": "DanceHost",
+      "shortName": "Party",
+      "themeColor": "#121212",
+      "backgroundColor": "#121212"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-web-browser",
+      "expo-secure-store",
+      "expo-sharing",
+      "./plugins/withPartyForegroundService",
+      "./plugins/withSpotifyAppRemote"
+    ],
+    "scheme": "spotifyparty",
+    "experiments": {
+      "typedRoutes": false
+    },
+    "backgroundColor": "#121019"
+  }
+}

@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.spotifyparty'
+version = '0.1.0'
+
+android {
+  namespace "app.spotifyparty.appremote"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // Spotify App Remote SDK (downloaded by scripts/fetch-spotify-android-sdk.sh). compileOnly here; the app
+  // module packages the same .aar (see plugins/withSpotifyAppRemote.js).
+  compileOnly files('libs/spotify-app-remote-release-0.8.0.aar')
+  implementation "com.google.code.gson:gson:2.11.0"
+}

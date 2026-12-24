@@ -1,0 +1,7 @@
+# Sent with every page by Cloudflare Pages (and Netlify); serve-web.mjs reads this file too.
+# The page may only run its own scripts and only talk to Spotify and the tempo service, so injected code can't load
+# or send the login token anywhere else. A new online service has to be added to connect-src.
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://api.spotify.com https://accounts.spotify.com https://api.reccobeats.com; frame-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

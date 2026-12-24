@@ -1,0 +1,384 @@
+import type { Backup } from '../lib/backup';
+import { clientId, isCustomClientId } from '../lib/auth';
+import { Platform } from 'react-native';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { renameTagInExpr } from '../engine/filterExpr';
+import { renameTag, tagsOf as tagsOfSong, withTag, type SongTags } from '../engine/songTags';
+import type { Blend, Ruleset, Structure, Track } from '../engine/types';
+import { isSpotifyMade, SpotifyError, type PlaylistInfo } from '../lib/spotify';
+import { KEYS, readJSON, setJSON } from '../lib/storage';
+import { useAuth } from './auth';
+
+export interface Settings {
+  backupPlaylistId: string | null;
+  backupPlaylistName: string | null;
+  /** How many songs to keep planned after the current one. */
+  lookahead: number;
+  /** Queue the next song in Spotify shortly before the current one ends. */
+  prefetchNext: boolean;
+  /** Auto songs by the same artist are at least this many songs apart (1: off). */
+  artistSpacing: number;
+  /** Look up and show song tempo from free online sources. */
+  showBpm?: boolean;
+  /** Name for playlists saved to Spotify; {date}, {isodate} and {name} are filled in. */
+  nameTemplate?: string;
+  /** Rules tab: which list is shown. */
+  rulesTab?: 'mixes' | 'structures' | 'blends';
+  /** Party list: 'detailed' adds a line under auto songs (mix › playlist · filters · song tags). */
+  songDetails?: 'compact' | 'detailed';
+  /** What the detailed line shows (all on unless switched off). */
+  detailPlaylist?: boolean;
+  detailBpmFilter?: boolean;
+  detailTags?: boolean;
+  /** Keep the screen on while a party plays (not set: see SCREEN_ON_DEFAULT). */
+  keepScreenOn?: boolean;
+}
+
+export const DEFAULT_TAGS = [
+  'slow',
+  'medium',
+  'fast',
+  'easy',
+  'hard',
+  'beginner',
+  'advanced',
+  'blue',
+  'red',
+  'yellow',
+  'regular',
+  'blues',
+];
+
+const DEFAULT_SETTINGS: Settings = {
+  backupPlaylistId: null,
+  backupPlaylistName: null,
+  lookahead: 20,
+  prefetchNext: true,
+  artistSpacing: 3,
+  showBpm: true,
+};
+
+export interface DataValue {
+  loaded: boolean;
+  playlists: PlaylistInfo[];
+  playlistsLoading: boolean;
+  playlistsError: string | null;
+  /** HTTP status of the failed playlist request (403: account not allowed to use this Spotify app). */
+  playlistsErrorStatus: number | null;
+  refreshPlaylists: () => Promise<void>;
+  playlistName: (id: string) => string;
+  /**
+   * Whether Spotify lets the app read the playlist's songs: true or false once known (from a read
+   * attempt, or because Spotify itself made the playlist), undefined while unknown.
+   */
+  canReadSongs: (id: string) => boolean | undefined;
+  /** The user's own playlists and collaborative ones (also while the user isn't known yet). */
+  isMine: (p: PlaylistInfo) => boolean;
+
+  /** Tags per song (by song identity). */
+  songTags: SongTags;
+  /** The tags of a song, in the order of the tag list. */
+  tagsOf: (track: Track) => string[];
+  /** Adds (on) or removes a tag on songs (adds the tag to the tag list if new). */
+  setSongTag: (tracks: Track[], tag: string, on: boolean) => void;
+  /** All tags, in the user's order. */
+  tagCatalog: string[];
+  /** When the newest song was added to each playlist (looked up on demand), ms since 1970. */
+  lastAdded: Record<string, number>;
+  loadLastAdded: (ids: string[]) => void;
+  myUserId: string | null;
+  /** Adds a tag to the tag list; returns the tag as stored (trimmed, lower case), or null. */
+  addTagToCatalog: (tag: string) => string | null;
+  /** Deletes a tag from the list, from all songs and from all mix filters. */
+  removeTagFromCatalog: (tag: string) => void;
+  /** Renames a tag everywhere (list, songs, mix filters). */
+  renameTagInCatalog: (from: string, to: string) => void;
+
+  rulesets: Ruleset[];
+  saveRuleset: (r: Ruleset) => void;
+  deleteRuleset: (id: string) => void;
+  structures: Structure[];
+  saveStructure: (s: Structure) => void;
+  deleteStructure: (id: string) => void;
+  blends: Blend[];
+  saveBlend: (b: Blend) => void;
+  deleteBlend: (id: string) => void;
+
+  settings: Settings;
+  updateSettings: (patch: Partial<Settings>) => void;
+
+  /** Settings, rulesets, structures, blends and song tags, for an export file. */
+  exportBackup: () => Backup;
+  /** Replaces settings, rulesets, structures, blends and song tags with those from an export file. */
+  importBackup: (b: Backup) => void;
+
+  /** Songs of a playlist, loaded once per app session (again after clearPools or a refresh of the playlists). */
+  getPool: (playlistId: string) => Promise<Track[]>;
+  /** Playlists are read again when needed next; without a connection the songs read before are used. */
+  clearPools: () => void;
+}
+
+/** Renames (or with null, removes) a tag in the tag filters of all mixes. */
+function renameInMixes(rulesets: Ruleset[], from: string, to: string | null): Ruleset[] {
+  return rulesets.map((r) =>
+    r.entries.some((e) => e.tags?.includes(from) || e.expr?.some((t) => t.k === 'tag' && t.tag === from))
+      ? {
+          ...r,
+          entries: r.entries.map((e) => {
+            const expr = e.expr ? renameTagInExpr(e.expr, from, to) : undefined;
+            if (!e.tags?.includes(from)) return expr ? { ...e, expr } : e;
+            const tags = [...new Set(e.tags.flatMap((t) => (t !== from ? [t] : to ? [to] : [])))];
+            const next = tags.length ? { ...e, tags } : { ...e, tags: undefined, tagMode: undefined };
+            return expr ? { ...next, expr } : next;
+          }),
+        }
+      : r,
+  );
+}
+
+/** Removes the keyframes that use a deleted mix or structure. */
+function dropTarget(blends: Blend[], kind: 'ruleset' | 'structure', id: string): Blend[] {
+  return blends.map((b) => ({ ...b, keys: b.keys.filter((k) => !(k.target.kind === kind && k.target.id === id)) }));
+}
+
+/**
+ * The Android app goes on in the background with the screen off. A web page stops then, and on
+ * iOS the direct connection to Spotify only lasts while the app is in front.
+ */
+export const SCREEN_ON_DEFAULT = Platform.OS !== 'android';
+
+export const DataContext = createContext<DataValue | null>(null);
+
+function usePersisted<T>(key: string, fallback: T, onLoaded: () => void): [T, (updater: (prev: T) => T) => void] {
+  const [value, setValue] = useState<T>(fallback);
+  const loadedRef = useRef(false);
+  useEffect(() => {
+    void readJSON(key, fallback).then(({ ok, value: v }) => {
+      // Not readable right now: work with the fallback, but never save it over what is stored.
+      loadedRef.current = ok;
+      setValue(v);
+      onLoaded();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const update = useCallback(
+    (updater: (prev: T) => T) => {
+      setValue((prev) => {
+        const next = updater(prev);
+        if (loadedRef.current) void setJSON(key, next);
+        return next;
+      });
+    },
+    [key],
+  );
+  return [value, update];
+}
+
+export function DataProvider({ children }: { children: React.ReactNode }) {
+  const { client, loggedIn, user } = useAuth();
+  const [loadCount, setLoadCount] = useState(0);
+  const onLoaded = useCallback(() => setLoadCount((c) => c + 1), []);
+
+  const [songTags, setSongTags] = usePersisted<SongTags>(KEYS.songTags, {}, onLoaded);
+  const [tagCatalog, setTagCatalog] = usePersisted<string[]>(KEYS.tagCatalog, DEFAULT_TAGS, onLoaded);
+  const [rulesets, setRulesets] = usePersisted<Ruleset[]>(KEYS.rulesets, [], onLoaded);
+  const [structures, setStructures] = usePersisted<Structure[]>(KEYS.structures, [], onLoaded);
+  const [blends, setBlends] = usePersisted<Blend[]>(KEYS.blends, [], onLoaded);
+  const [storedSettings, setSettings] = usePersisted<Settings>(KEYS.settings, DEFAULT_SETTINGS, onLoaded);
+  // Settings saved by an older version (or imported) may lack newer keys: fill them with defaults.
+  const settings = useMemo(() => ({ ...DEFAULT_SETTINGS, ...storedSettings }), [storedSettings]);
+  const [playlists, setPlaylists] = usePersisted<PlaylistInfo[]>(KEYS.playlistCache, [], onLoaded);
+  const [playlistsLoading, setPlaylistsLoading] = useState(false);
+  const [playlistsError, setPlaylistsError] = useState<string | null>(null);
+  const [playlistsErrorStatus, setPlaylistsErrorStatus] = useState<number | null>(null);
+  /** The songs of playlists read so far. stale: read again when needed next. */
+  const pools = useRef(new Map<string, { songs: Promise<Track[]>; stale: boolean; at: number }>());
+  const clearPools = useCallback((olderThanMs = 0) => {
+    for (const p of pools.current.values()) if (Date.now() - p.at >= olderThanMs) p.stale = true;
+  }, []);
+  const [readable, setReadable] = useState<Record<string, boolean>>({});
+  const [lastAdded, setLastAdded] = useState<Record<string, number>>({});
+  const lastAddedFor = useRef<Record<string, number>>({}); // song count when looked up
+  const loadLastAdded = useCallback(
+    (ids: string[]) => {
+      const todo = ids
+        .map((id) => playlists.find((p) => p.id === id))
+        .filter((p): p is PlaylistInfo => !!p && lastAddedFor.current[p.id] !== p.trackCount);
+      if (!todo.length) return;
+      for (const p of todo) lastAddedFor.current[p.id] = p.trackCount;
+      let i = 0;
+      const worker = async () => {
+        while (i < todo.length) {
+          const p = todo[i++];
+          try {
+            const at = await client.lastAdded(p.id, p.trackCount);
+            setLastAdded((prev) => ({ ...prev, [p.id]: at ? Date.parse(at) : 0 }));
+          } catch {
+            setLastAdded((prev) => ({ ...prev, [p.id]: 0 }));
+          }
+        }
+      };
+      void Promise.all([worker(), worker(), worker(), worker()]);
+    },
+    [client, playlists],
+  );
+
+  const refreshPlaylists = useCallback(async () => {
+    setPlaylistsLoading(true);
+    setPlaylistsError(null);
+    setPlaylistsErrorStatus(null);
+    try {
+      const list = await client.myPlaylists();
+      setPlaylists(() => list);
+      clearPools(30_000); // Not those read just now, while the app started.
+      setReadable({});
+    } catch (e) {
+      setPlaylistsError(e instanceof Error ? e.message : String(e));
+      setPlaylistsErrorStatus(e instanceof SpotifyError ? e.status : null);
+    } finally {
+      setPlaylistsLoading(false);
+    }
+  }, [client, setPlaylists, clearPools]);
+
+  useEffect(() => {
+    if (loggedIn) void refreshPlaylists();
+  }, [loggedIn, refreshPlaylists]);
+
+  const getPool = useCallback(
+    (playlistId: string) => {
+      const have = pools.current.get(playlistId);
+      if (have && !have.stale) return have.songs;
+      const load = client.playlistTracks(playlistId).then(
+        (tracks) => {
+          setReadable((r) => ({ ...r, [playlistId]: true }));
+          return tracks;
+        },
+        (e) => {
+          const refused = e instanceof SpotifyError && (e.status === 403 || e.status === 404);
+          if (refused) setReadable((r) => ({ ...r, [playlistId]: false }));
+          // No connection: the songs read before are better than none. Try again next time.
+          const current = pools.current.get(playlistId);
+          if (have && !refused) {
+            if (current?.songs === load) current.stale = true;
+            return have.songs;
+          }
+          if (current?.songs === load) pools.current.delete(playlistId);
+          throw e;
+        },
+      );
+      pools.current.set(playlistId, { songs: load, stale: false, at: Date.now() });
+      return load;
+    },
+    [client],
+  );
+
+  const value: DataValue = {
+    loaded: loadCount >= 7,
+    playlists,
+    playlistsLoading,
+    playlistsError,
+    playlistsErrorStatus,
+    refreshPlaylists,
+    playlistName: (id) =>
+      playlists.find((p) => p.id === id)?.name ??
+      rulesets.flatMap((r) => r.entries).find((e) => e.playlistId === id)?.playlistName ??
+      (settings.backupPlaylistId === id ? settings.backupPlaylistName : null) ??
+      'Unknown playlist',
+    canReadSongs: (id) => {
+      if (id in readable) return readable[id];
+      const p = playlists.find((x) => x.id === id);
+      return p && isSpotifyMade(p) ? false : undefined;
+    },
+    isMine: (p) => !p.ownerId || !user?.id || p.ownerId === user.id || !!p.collaborative,
+
+    songTags,
+    tagsOf: (track) => tagsOfSong(songTags, track, tagCatalog),
+    setSongTag: (tracks, tag, on) => {
+      if (on) setTagCatalog((prev) => (prev.includes(tag) ? prev : [...prev, tag]));
+      setSongTags((prev) => withTag(prev, tracks, tag, on));
+    },
+    tagCatalog,
+    lastAdded,
+    loadLastAdded,
+    myUserId: user?.id ?? null,
+    addTagToCatalog: (tag) => {
+      const t = tag.trim().toLowerCase();
+      if (!t) return null;
+      setTagCatalog((prev) => (prev.includes(t) ? prev : [...prev, t]));
+      return t;
+    },
+    removeTagFromCatalog: (tag) => {
+      setTagCatalog((prev) => prev.filter((t) => t !== tag));
+      setSongTags((prev) => renameTag(prev, tag, null));
+      setRulesets((prev) => renameInMixes(prev, tag, null));
+    },
+    renameTagInCatalog: (from, to) => {
+      const t = to.trim().toLowerCase();
+      if (!t || t === from) return;
+      setTagCatalog((prev) => [...new Set(prev.map((x) => (x === from ? t : x)))]);
+      setSongTags((prev) => renameTag(prev, from, t));
+      setRulesets((prev) => renameInMixes(prev, from, t));
+    },
+
+    rulesets,
+    saveRuleset: (r) =>
+      setRulesets((prev) =>
+        prev.some((x) => x.id === r.id) ? prev.map((x) => (x.id === r.id ? r : x)) : [...prev, r],
+      ),
+    deleteRuleset: (id) => {
+      setRulesets((prev) => prev.filter((r) => r.id !== id));
+      setStructures((prev) => prev.map((s) => ({ ...s, steps: s.steps.filter((st) => st.rulesetId !== id) })));
+      setBlends((prev) => dropTarget(prev, 'ruleset', id));
+    },
+    structures,
+    saveStructure: (s) =>
+      setStructures((prev) =>
+        prev.some((x) => x.id === s.id) ? prev.map((x) => (x.id === s.id ? s : x)) : [...prev, s],
+      ),
+    deleteStructure: (id) => {
+      setStructures((prev) => prev.filter((s) => s.id !== id));
+      setBlends((prev) => dropTarget(prev, 'structure', id));
+    },
+    blends,
+    saveBlend: (b) =>
+      setBlends((prev) => (prev.some((x) => x.id === b.id) ? prev.map((x) => (x.id === b.id ? b : x)) : [...prev, b])),
+    deleteBlend: (id) => setBlends((prev) => prev.filter((b) => b.id !== id)),
+
+    settings,
+    updateSettings: (patch) => setSettings((prev) => ({ ...prev, ...patch })),
+
+    exportBackup: () => ({
+      app: 'spotifyparty',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      settings: { ...settings },
+      rulesets,
+      structures,
+      blends,
+      tags: {},
+      songTags,
+      tagCatalog,
+      clientId: isCustomClientId() ? clientId() : null,
+    }),
+    importBackup: (b) => {
+      setSettings(() => ({ ...DEFAULT_SETTINGS, ...(b.settings as Partial<Settings>) }));
+      setRulesets(() => b.rulesets);
+      setStructures(() => b.structures);
+      setBlends(() => b.blends ?? []);
+      // Files from before song tags (0.8 and older) keep the song tags on this device.
+      if (b.songTags) setSongTags(() => b.songTags!);
+      setTagCatalog(() => (b.tagCatalog.length ? b.tagCatalog : DEFAULT_TAGS));
+    },
+
+    getPool,
+    clearPools: () => clearPools(),
+  };
+
+  return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
+}
+
+export function useData(): DataValue {
+  const v = useContext(DataContext);
+  if (!v) throw new Error('useData outside DataProvider');
+  return v;
+}

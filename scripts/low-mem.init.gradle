@@ -1,0 +1,11 @@
+// Limits parallel native (C++) compile jobs (NATIVE_JOBS, default 3) so an APK build stays within its memory cap.
+def jobs = System.getenv('NATIVE_JOBS') ?: '3'
+gradle.beforeProject { p ->
+  p.afterEvaluate {
+    def android = p.extensions.findByName('android')
+    def cmake = android?.defaultConfig?.externalNativeBuild?.cmake
+    if (cmake != null) {
+      cmake.arguments "-DCMAKE_JOB_POOLS=one=${jobs}", '-DCMAKE_JOB_POOL_COMPILE=one', '-DCMAKE_JOB_POOL_LINK=one'
+    }
+  }
+}

@@ -1,0 +1,63 @@
+# Makes a release: push a version tag that matches the version in app.json, for example
+#   git tag v0.83 && git push origin v0.83
+# Builds the Android APK and the unsigned iOS app, and attaches both to a DRAFT release with the text of
+# docs/install.md. Check it on the Releases page and click "Publish release".
+#
+# If only the iOS build fails, the draft has the APK alone. Release builds never contain a Client ID.
+# Needs the repository secret ANDROID_KEYSTORE_BASE64, see android.yml.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: The key is set and the tag matches the version
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          V=$(node -p "require('./app.json').expo.version")
+          [ -n "$KEYSTORE_B64" ] || fail "The repository secret ANDROID_KEYSTORE_BASE64 is missing."
+          [ "v$V" = "$GITHUB_REF_NAME" ] || fail "Tag $GITHUB_REF_NAME, but app.json has version $V."
+
+  android:
+    needs: check
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
+  ios:
+    needs: check
+    uses: ./.github/workflows/ios.yml
+
+  release:
+    needs: [check, android, ios]
+    if: ${{ !cancelled() && needs.android.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: files
+          merge-multiple: true
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IOS: ${{ needs.ios.result }}
+        run: |
+          cp docs/install.md notes.md
+          if [ "$IOS" != success ]; then
+            printf '\n**This release has no iOS file, because the iOS build failed.**\n' >> notes.md
+          fi
+          ls -l files
+          gh release create "$GITHUB_REF_NAME" files/* --draft --verify-tag \
+            --title "DanceHost ${GITHUB_REF_NAME#v}" --notes-file notes.md

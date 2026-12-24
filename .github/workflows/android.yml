@@ -1,0 +1,80 @@
+# Builds the signed Android APK on GitHub. Runs for every release (release.yml), or start it from the Actions tab
+# ("Run workflow"). The APK is attached to the run as "DanceHost-apk".
+#
+# Needs one repository secret (Settings > Secrets and variables > Actions):
+#   ANDROID_KEYSTORE_BASE64  the signing key, base64-encoded:  base64 -w0 android-signing.keystore
+# Without it the build stops. README.md, "Signing key", shows how to create one.
+# Optional repository variable (same page, tab Variables):
+#   SPOTIFY_CLIENT_ID  Client ID of your Spotify app, built into the APK. Without it the login screen asks for one.
+name: Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      with_client_id:
+        description: "Build the Client ID from the variable SPOTIFY_CLIENT_ID into the APK"
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      with_client_id:
+        type: boolean
+        default: false
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Signing key from secret
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          [ -n "$KEYSTORE_B64" ] || { echo "Secret ANDROID_KEYSTORE_BASE64 is missing."; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/android-signing.keystore"
+
+      - name: Build APK
+        env:
+          SPOTIFYPARTY_KEYSTORE: ${{ runner.temp }}/android-signing.keystore
+          SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
+          NO_CLIENT_ID: ${{ !inputs.with_client_id && '1' || '' }}
+          GRADLE_WORKERS: 4
+          NATIVE_JOBS: 4
+        run: ./build-android.sh
+
+      - name: Name the APK by version
+        run: |
+          V=$(node -p "require('./app.json').expo.version")
+          mv android/app/build/outputs/apk/release/app-release.apk "DanceHost-$V.apk"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: DanceHost-apk
+          path: DanceHost-*.apk
+          if-no-files-found: error
+          retention-days: 30

@@ -18,11 +18,19 @@ on:
         description: "Build the Client ID from the variable SPOTIFY_CLIENT_ID into the app"
         type: boolean
         default: true
+      runner:
+        description: "Kind of Mac (try the other one if none is free)"
+        type: choice
+        options: [macos-26-intel, macos-26]
+        default: macos-26-intel
   workflow_call:
     inputs:
       with_client_id:
         type: boolean
         default: false
+      runner:
+        type: string
+        default: macos-26-intel
 
 concurrency:
   group: ios-${{ github.ref }}
@@ -33,7 +41,9 @@ permissions:
 
 jobs:
   ipa:
-    runs-on: macos-26   # Expo SDK 58 needs Xcode 26.4 or newer
+    # Expo SDK 58 needs Xcode 26.4 or newer, which only the macOS 26 images have. Intel, because GitHub is short of
+    # Apple silicon Macs since November 2026 (github.com/actions/runner-images/issues/15291).
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -59,14 +69,32 @@ jobs:
 
       - name: Build (unsigned)
         run: |
-          set -o pipefail
           WS=$(ls -d ios/*.xcworkspace | head -1)
           SCHEME=$(basename "$WS" .xcworkspace)
-          xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release \
+          LOG="$RUNNER_TEMP/xcodebuild.log"
+          # Continues after errors, so that one run shows as many of them as possible.
+          if ! xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/DanceHost.xcarchive" \
+            -IDEBuildingContinueBuildingAfterErrors=YES \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            archive | tail -n 200
+            archive > "$LOG" 2>&1; then
+            echo "== Errors"
+            grep -E '(^|[^a-zA-Z])error:' "$LOG" | sort -u | head -100 || true
+            echo "== End of the log"
+            tail -n 100 "$LOG"
+            exit 1
+          fi
+          tail -n 5 "$LOG"
+
+      - name: Keep the full build log if the build failed
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Package IPA
         run: |

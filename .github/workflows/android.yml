@@ -64,6 +64,9 @@ jobs:
           SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
           NO_CLIENT_ID: ${{ !inputs.with_client_id && '1' || '' }}
           GRADLE_WORKERS: 4
+          # The Kotlin compiler runs inside Gradle; with 4 workers the usual 512m sometimes ran out ("Metaspace").
+          GRADLE_HEAP: 3g
+          GRADLE_METASPACE: 1536m
           NATIVE_JOBS: 4
         run: ./build-android.sh
 

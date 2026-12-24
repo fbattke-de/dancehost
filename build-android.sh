@@ -38,7 +38,7 @@ NAME=$(node -p "require('../app.json').expo.name")
 sed -i -E "s|(<string name=\"app_name\">)[^<]*|\1$NAME|" app/src/main/res/values/strings.xml
 echo "Android versionName: $(grep -m1 -E '^ *versionName ' app/build.gradle | awk '{print $2}')"
 # Keep the build light on memory: phones only (arm64), fewer workers, no daemon left running.
-sed -i -e 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m/' \
+sed -i -e 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx'"${GRADLE_HEAP:-1536m}"' -XX:MaxMetaspaceSize='"${GRADLE_METASPACE:-512m}"'/' \
   -e 's/^org.gradle.parallel=.*/org.gradle.parallel=false/' \
   -e 's/^reactNativeArchitectures=.*/reactNativeArchitectures=arm64-v8a/' gradle.properties
 sed -i -e '/^org.gradle.workers.max=/d' -e '/^kotlin.compiler.execution.strategy=/d' gradle.properties

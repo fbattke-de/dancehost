@@ -1,5 +1,5 @@
 # Makes a release: push a version tag that matches the version in app.json, for example
-#   git tag v0.83 && git push origin v0.83
+#   git tag v0.84 && git push origin v0.84
 # Builds the Android APK and the unsigned iOS app, and attaches both to a DRAFT release with the text of
 # docs/install.md. Check it on the Releases page and click "Publish release".
 #

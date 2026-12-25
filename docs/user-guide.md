@@ -4,7 +4,7 @@
 
 DanceHost plays music from your Spotify account. You pick the songs that matter, and the app fills the rest of the night from your playlists, following your own mix rules, and can pick only songs with the tags you choose.
 
-This guide takes about five minutes. The pictures are design mockups, so the real app may look slightly different. This guide is for version 0.83.
+This guide takes about five minutes. The pictures are design mockups, so the real app may look slightly different. This guide is for version 0.84.
 
 <p>
 <img src="guide-images/01.webp" alt="Parties home screen with a New party button, the party in progress and past parties" width="240">
@@ -372,4 +372,4 @@ Import replaces the settings, mixes, structures, blends and song tags on the dev
 
 ---
 
-*DanceHost user guide, version 0.83. Spotify is a trademark of Spotify AB, and this app isn't made or endorsed by Spotify.*
+*DanceHost user guide, version 0.84. Spotify is a trademark of Spotify AB, and this app isn't made or endorsed by Spotify.*

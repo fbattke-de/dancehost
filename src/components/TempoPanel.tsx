@@ -144,7 +144,8 @@ export function TempoPanel({
 
   const tap = () => {
     anchor.current = Date.now();
-    tapper.tap();
+    // ½ or ×2 chosen before was for the tempo shown then, not for these new taps.
+    if (tapper.tap()) setFactor(1);
   };
   const reset = () => {
     tapper.reset();

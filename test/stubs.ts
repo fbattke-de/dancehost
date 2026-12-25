@@ -33,6 +33,17 @@ export const AppState = {
     return { remove: () => device.appState.delete(fn) };
   },
 };
+// Screen elements: plain tags in the test tree, with the props the app gave them.
+export const View = 'View';
+export const Text = 'Text';
+export const TextInput = 'TextInput';
+export const Pressable = 'Pressable';
+export const ActivityIndicator = 'ActivityIndicator';
+export const Image = 'Image';
+export const ScrollView = 'ScrollView';
+export const Modal = 'Modal';
+export const Switch = 'Switch';
+export const StyleSheet = { create: <T>(s: T) => s, hairlineWidth: 1 };
 export const Linking = { openURL: async () => undefined };
 export const Alert = { alert: () => undefined };
 export const PermissionsAndroid = { request: async () => 'granted' };

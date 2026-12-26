@@ -94,8 +94,8 @@ function FlashButton({
 
 /**
  * The one tempo panel, used in the song menu of a party or plan, for a song on the Tempos
- * screen, and in tap through. Tap along on the pad, halve or double, then Use the value; or
- * confirm the online tempo. Remount it (key) for another song.
+ * screen, and in tap through. Tap along on the pad, or halve or double the known tempo, then
+ * Use the value; or confirm the online tempo. Remount it (key) for another song.
  */
 export function TempoPanel({
   track,
@@ -136,20 +136,25 @@ export function TempoPanel({
   const raw = useBpmValue(track.id);
   const known = raw != null ? Math.round(raw) : null;
   const online = known != null && !isManualBpm(track.id) ? known : null;
-  // Before any taps, ½ and ×2 work on the known tempo, so a wrong online value is fixed in one tap.
-  const base = tapper.bpm ?? known;
-  const value = base ? Math.round(base * factor) : null;
-  const canUse = tapper.ready || (!tapper.count && known != null && factor !== 1);
+  // Either your taps, or the known tempo with ½ or ×2 (online or set by you).
+  // ½ and ×2 never change a tapped tempo.
+  const value = tapper.count ? tapper.bpm : known && factor !== 1 ? Math.round(known * factor) : null;
+  const canUse = tapper.count ? tapper.ready : value != null;
   const nx = next ? ' & next ⏭' : '';
 
   const tap = () => {
     anchor.current = Date.now();
-    // ½ or ×2 chosen before was for the tempo shown then, not for these new taps.
-    if (tapper.tap()) setFactor(1);
+    tapper.tap();
+    setFactor(1);
   };
   const reset = () => {
     tapper.reset();
     setFactor(1);
+  };
+  /** ½ or ×2 of the known tempo, instead of the taps so far; pressed again: off. */
+  const scale = (by: number) => {
+    tapper.reset();
+    setFactor(factor === by ? 1 : by);
   };
 
   return (
@@ -213,24 +218,22 @@ export function TempoPanel({
           backgroundColor: pressed ? PAD_PRESSED : PAD_BG,
         })}
       >
-        <Text style={[styles.title, { fontSize: 30 }]}>
-          {value != null && (tapper.bpm || factor !== 1) ? `${value} bpm` : 'Tap here on the beat'}
-        </Text>
+        <Text style={[styles.title, { fontSize: 30 }]}>{value != null ? `${value} bpm` : 'Tap here on the beat'}</Text>
         <Text style={styles.muted}>{tapper.count < 4 ? 'Tap at least 4 times' : `${tapper.count} taps`}</Text>
       </Pressable>
 
       <View style={styles.row}>
         <Button
           kind={factor === 0.5 ? 'primary' : 'secondary'}
-          title={`½${base ? ` → ${Math.round(base / 2)}` : ''}`}
-          disabled={!base}
-          onPress={() => setFactor((f) => (f === 0.5 ? 1 : 0.5))}
+          title={`½${known ? ` → ${Math.round(known / 2)}` : ''}`}
+          disabled={!known}
+          onPress={() => scale(0.5)}
         />
         <Button
           kind={factor === 2 ? 'primary' : 'secondary'}
-          title={`×2${base ? ` → ${base * 2}` : ''}`}
-          disabled={!base}
-          onPress={() => setFactor((f) => (f === 2 ? 1 : 2))}
+          title={`×2${known ? ` → ${known * 2}` : ''}`}
+          disabled={!known}
+          onPress={() => scale(2)}
         />
         <View style={{ flex: 1 }} />
         <Button kind="ghost" title="Reset taps" onPress={reset} />

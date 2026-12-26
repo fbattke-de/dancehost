@@ -3,7 +3,7 @@ import { afterEach, beforeEach, mock, test } from 'node:test';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { TempoPanel } from '../src/components/TempoPanel';
 import type { Track } from '../src/engine/types';
-import { bpmOf, ensureBpm } from '../src/lib/bpm';
+import { bpmOf, ensureBpm, setBpm } from '../src/lib/bpm';
 import { DataContext } from '../src/state/data';
 import { device, resetDevice } from './stubs';
 
@@ -71,24 +71,42 @@ for (const os of ['android', 'ios', 'web'] as const) {
   });
 }
 
-test('½ and ×2 change the tapped tempo, also while tapping goes on', async () => {
-  await open('android');
-  await tap(5, BPM_140);
-  assert.match(textOf(pad()), /^140 bpm/);
-  await press('½');
-  assert.match(textOf(pad()), /^70 bpm/);
-  await tap(2, BPM_140);
-  assert.match(textOf(pad()), /^70 bpm/);
-  await press('×2');
-  assert.match(textOf(pad()), /^280 bpm/);
+test('½ and ×2 pressed after tapping change the online tempo, not the taps', async () => {
+  for (const [name, shown] of [
+    ['½', 70],
+    ['×2', 280],
+  ] as const) {
+    await open('android');
+    await tap(5, BPM_140);
+    assert.match(textOf(pad()), /^140 bpm/);
+    await press(name);
+    assert.match(textOf(pad()), new RegExp(`^${shown} bpm`));
+    assert.ok(button(`Use ${shown}`));
+    await tap(5, BPM_70);
+    assert.match(textOf(pad()), /^70 bpm/);
+    assert.ok(button('Use 70'));
+    if (name === '½') await act(async () => ui.unmount());
+  }
 });
 
-test('tapping again after a pause starts without the ½ chosen before', async () => {
+test('tapping again after a pause counts only the new taps', async () => {
   await open('android');
   await tap(5, BPM_140);
-  await press('½');
   mock.timers.tick(3000);
   await tap(5, BPM_70);
   assert.match(textOf(pad()), /^70 bpm/);
+  assert.match(textOf(pad()), /5 taps/);
   assert.ok(button('Use 70'));
+});
+
+test('½ and ×2 work on a tempo set by hand, never on the taps', async () => {
+  await open('android');
+  await act(async () => setBpm(track.id, 100));
+  await press('½');
+  assert.match(textOf(pad()), /^50 bpm/);
+  await tap(5, BPM_70);
+  assert.match(textOf(pad()), /^70 bpm/);
+  await press('×2');
+  assert.match(textOf(pad()), /^200 bpm/);
+  assert.ok(button('Use 200'));
 });

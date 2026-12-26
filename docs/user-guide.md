@@ -317,7 +317,7 @@ Turn on **Try to get song BPM from online sources** in Settings to see an estima
 ### The tempo panel
 
 - Tap the big pad on the beat at least four times, then tap **Use**.
-- **½** and **×2** halve or double the result, or the online tempo before you tap.
+- **½** and **×2** halve or double the tempo the song already has, whether it came from online or you set it. They never change a tempo you tap: tapping the pad switches them off, and pressing one clears your taps.
 - **✓ Confirm** keeps a correct online tempo. While the song plays, Confirm and Use flash on the beat, so you can hear whether it fits.
 - **Reset taps** starts over. **Cancel** closes the panel and stops the song if the panel started it.
 

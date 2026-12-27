@@ -3,6 +3,7 @@ import { Platform, Pressable, Text, View } from 'react-native';
 import type { Track } from '../engine/types';
 import { confirmBpm, isConfirmedBpm, isManualBpm, setBpm, useBpmValue } from '../lib/bpm';
 import { formatMs } from '../lib/format';
+import { offerUndo } from '../state/undo';
 import { TagChips } from './SongTags';
 import { useTapTempo } from './TapTempo';
 import { Button, colors, styles } from './ui';
@@ -196,7 +197,7 @@ export function TempoPanel({
             anchor={anchor}
             title={`✓ Confirm ${online}${nx}`}
             onPress={() => {
-              void confirmBpm(track.id);
+              void confirmBpm(track.id).then((undo) => offerUndo(`${online} bpm confirmed`, undo));
               onDone('confirmed');
             }}
           />
@@ -251,7 +252,7 @@ export function TempoPanel({
             title={`Use ${value}${nx}`}
             style={{ flex: 2 }}
             onPress={() => {
-              void setBpm(track.id, value);
+              void setBpm(track.id, value).then((undo) => offerUndo(`Tempo set to ${value} bpm`, undo));
               onDone('used');
             }}
           />

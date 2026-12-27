@@ -6,6 +6,7 @@ import type { GeneratorContext } from '../engine/generator';
 import * as P from '../engine/party';
 import { numberedName } from '../engine/names';
 import type { GeneratorSource, PartyItem, PartyState, Track } from '../engine/types';
+import { restoreItems } from '../engine/restore';
 import { mergeParties } from '../lib/backup';
 import { describe } from '../lib/errors';
 import { startPartyService, stopPartyService } from '../lib/partyService';
@@ -17,7 +18,7 @@ import { useAuth } from './auth';
 import { buildContext } from './context';
 import { SCREEN_ON_DEFAULT, useData } from './data';
 import { loadParties, type PartySaver } from './partyStorage';
-import { useUndoBar, type UndoInfo } from './undo';
+import { dismissUndo, offerUndo, UNDO_MS } from './undo';
 
 export { UNDO_MS } from './undo';
 
@@ -68,7 +69,7 @@ interface PartyValue {
   /** Renames a party or plan (the open one or any other). */
   renameParty: (id: string, name: string) => void;
   /** Adds parties from a setup file (a party on both keeps the newer version; the open one is kept). */
-  importParties: (list: PartyState[]) => { added: number; updated: number };
+  importParties: (list: PartyState[]) => { added: number; updated: number; undo: () => void };
   loaded: boolean;
   busy: boolean;
   /** While auto songs are being picked: playlists loaded so far. */
@@ -112,11 +113,6 @@ interface PartyValue {
   clearEnded: () => void;
   playNow: (key: string) => Promise<void>;
   saveToSpotify: (name: string, isPublic?: boolean) => Promise<{ count: number; url?: string }>;
-  /** The change the undo bar offers to take back, or null. */
-  undoInfo: UndoInfo | null;
-  /** Puts the song list back as it was before the last change. */
-  undo: () => void;
-  dismissUndo: () => void;
 }
 
 const PartyContext = createContext<PartyValue | null>(null);
@@ -636,45 +632,57 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
   };
 
   // ---- Undo: the last change to the song list can be taken back for a few seconds ----
-  const undoBar = useUndoBar<{ before: PartyState; previewKey: string | null }>();
-  const dismissUndo = undoBar.dismiss;
+  const offered = useRef<number | null>(null);
   /** Call right before a change to the song list: keeps the list as it is now for undo. */
-  const remember = (label: string, group: string | null = null, plural?: string) =>
-    undoBar.remember(
-      label,
-      () => ({ before: partyRef.current, previewKey: shownPreviewKey() }),
-      (u) => u.before.id === partyRef.current.id,
-      group,
+  const remember = (label: string, group: string | null = null, plural?: string) => {
+    const before = partyRef.current;
+    const previewKey = shownPreviewKey();
+    offered.current = offerUndo(label, () => putBack(before, previewKey), {
+      group: group && `${before.id}:${group}`,
       plural,
-    );
+      ms: UNDO_MS,
+    });
+  };
   // The party moved on to another song, or another party was opened: the old list is out of date.
-  useEffect(() => {
-    if (undoBar.active()) dismissUndo();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [party.id, party.currentKey]);
-  const undo = () => {
-    const u = undoBar.take();
-    if (!u) return;
-    void queue.current.then(async () => {
+  useEffect(() => dismissUndo(offered.current), [party.id, party.currentKey]);
+  // The app was closed or the user logged out.
+  useEffect(() => () => dismissUndo(), []);
+  const putBack = (before: PartyState, previewKey: string | null) => {
+    const job = queue.current.then(async () => {
       const now = partyRef.current;
       // Only while the same party is still on the same song; otherwise the old list is out of date.
-      if (now.id !== u.before.id || now.currentKey !== u.before.currentKey) return;
+      if (now.id !== before.id || now.currentKey !== before.currentKey) return;
       // Keep the listening time counted since the change.
       const played = new Map(P.allItems(now).map((i) => [i.key, i.playedMs]));
       const keep = (items: typeof now.manual) =>
         items.map((i) => ({ ...i, playedMs: played.get(i.key) ?? i.playedMs }));
       put({
-        ...u.before,
-        manual: keep(u.before.manual),
-        auto: keep(u.before.auto),
+        ...before,
+        name: now.name,
+        manual: keep(before.manual),
+        auto: keep(before.auto),
         endAfter: now.endAfter,
         savedUrl: now.savedUrl,
       });
       // Plan: the song being listened to was replaced: go back to it.
-      if (P.isPlan(now) && u.previewKey && shownPreviewKey() !== u.previewKey)
-        await guarded(() => previewPlay(u.previewKey!, 0.25));
+      if (P.isPlan(now) && previewKey && shownPreviewKey() !== previewKey)
+        await guarded(() => previewPlay(previewKey, 0.25));
     });
+    return job;
   };
+  /** Puts deleted parties and older versions of parties back; one opened since stays as it is. */
+  const restoreParties = (before: PartyState[], after: PartyState[]) => {
+    const inUse = [partyRef.current.id, liveIdRef.current];
+    saveSoon.current = true;
+    setParties(
+      restoreItems(
+        partiesRef.current,
+        before,
+        after.map((p) => (inUse.includes(p.id) ? { ...p } : p)),
+      ),
+    );
+  };
+
   /** Listens to the song now at this position of the plan, from 25 % (after the one playing was removed). */
   const playInstead = async (idx: number) => {
     const item = P.allItems(partyRef.current)[idx];
@@ -1159,19 +1167,31 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
       if (p) await addAndFill(P.partyAsPlan(p, freshName(p.name)));
     },
     importParties: (list) => {
-      const r = mergeParties(partiesRef.current, list, [partyRef.current.id, liveIdRef.current]);
+      const before = partiesRef.current;
+      const r = mergeParties(before, list, [partyRef.current.id, liveIdRef.current]);
       saveSoon.current = true;
       setParties(r.parties);
-      return { added: r.added, updated: r.updated };
+      const undo = () => restoreParties(before, r.parties);
+      return { added: r.added, updated: r.updated, undo };
     },
     renameParty: (id, name) => {
       const n = name.trim();
-      if (!n) return;
-      if (partyRef.current.id === id) return change((s) => ({ ...s, name: n }));
-      saveSoon.current = true;
-      setParties(partiesRef.current.map((p) => (p.id === id ? { ...p, name: n, updatedAt: Date.now() } : p)));
+      const old = find(id)?.name;
+      if (!n || old === undefined || old === n) return;
+      const rename = (from: string, to: string) => {
+        if (find(id)?.name !== from) return;
+        if (partyRef.current.id === id) return change((s) => ({ ...s, name: to }));
+        saveSoon.current = true;
+        setParties(partiesRef.current.map((p) => (p.id === id ? { ...p, name: to, updatedAt: Date.now() } : p)));
+      };
+      rename(old, n);
+      offerUndo(`Renamed to “${n}”`, () => rename(n, old));
     },
     deleteParty: (id) => {
+      const before = partiesRef.current;
+      const gone = before.find((p) => p.id === id);
+      const wasLive = liveIdRef.current === id;
+      const half = halfSaved.current.get(id);
       saveSoon.current = true;
       if (previewRef.current.planId === id) setPreview(null, null);
       if (liveIdRef.current === id) {
@@ -1181,8 +1201,22 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
         setEnded(false);
       }
       halfSaved.current.delete(id);
-      setParties(partiesRef.current.filter((p) => p.id !== id));
-      if (partyRef.current.id === id) show(P.createParty('Party', null));
+      const after = before.filter((p) => p.id !== id);
+      setParties(after);
+      let blank: string | null = null;
+      if (partyRef.current.id === id) {
+        const p = P.createParty('Party', null);
+        blank = p.id;
+        show(p);
+      }
+      if (!gone) return;
+      offerUndo(`${P.isPlan(gone) ? 'Plan' : 'Party'} “${gone.name}” deleted`, () => {
+        restoreParties(before, after);
+        if (half) halfSaved.current.set(id, half);
+        // Shown and followed again, unless another party was opened or started meanwhile.
+        if (partyRef.current.id === blank) show(gone);
+        if (wasLive && !liveIdRef.current) goLive(id);
+      });
     },
     setSource: async (source) => {
       remember('Mix changed');
@@ -1192,9 +1226,12 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
       await run(partyRef.current.id, (s, ctx) => P.topUp(s, ctx, lookahead()));
     },
     setPlanMs: async (ms) => {
+      if (ms === partyRef.current.planMs) return;
+      remember('Play time changed', 'planMs');
       await run(partyRef.current.id, (s, ctx) => P.setPlanMs(s, ms, ctx));
     },
     setBlendFit: async (fit) => {
+      remember('Blend times changed', 'blendFit');
       await run(partyRef.current.id, (s, ctx) => P.setBlendFit(s, fit, ctx));
     },
     startPlanAsLive: () => addAndFill(P.planToLive(partyRef.current, freshName(partyRef.current.name))),
@@ -1339,9 +1376,6 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
         throw e;
       }
     },
-    undoInfo: undoBar.info,
-    undo,
-    dismissUndo,
   };
 
   return <PartyContext.Provider value={value}>{children}</PartyContext.Provider>;

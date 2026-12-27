@@ -6,6 +6,7 @@ import { copiesIn, type Recording, type UnsurePair, type Version } from '../engi
 import { formatMs } from '../lib/format';
 import { useData } from '../state/data';
 import { useDuplicates } from '../state/duplicates';
+import { UndoBar } from '../components/UndoBar';
 import { useParty } from '../state/party';
 
 type Tab = 'inside' | 'across' | 'unsure';
@@ -294,6 +295,8 @@ export default function DuplicatesScreen() {
           </View>
         }
       />
+
+      <UndoBar />
 
       <Sheet visible={!!open} onClose={() => setOpen(null)}>
         {open?.playlistId ? (

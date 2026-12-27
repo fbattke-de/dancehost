@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
 import { ManageTags } from '../../components/ManageTags';
 import { Banner, Chip, colors, Field, styles } from '../../components/ui';
+import { UndoBar } from '../../components/UndoBar';
 import { useData } from '../../state/data';
 import { useDuplicates } from '../../state/duplicates';
 
@@ -93,55 +94,57 @@ export default function PlaylistsScreen() {
   );
 
   return (
-    <FlatList
-      style={styles.screen}
-      contentContainerStyle={styles.content}
-      data={list}
-      keyExtractor={(p) => p.id}
-      ListHeaderComponent={header}
-      refreshControl={
-        <RefreshControl
-          refreshing={data.playlistsLoading}
-          onRefresh={data.refreshPlaylists}
-          tintColor={colors.accent}
-        />
-      }
-      ListEmptyComponent={
-        <Text style={styles.muted}>
-          {data.playlistsLoading ? 'Loading playlists…' : 'No playlists found. Pull down to reload.'}
-        </Text>
-      }
-      ListFooterComponent={<ManageTags />}
-      renderItem={({ item }) => {
-        const readable = data.canReadSongs(item.id);
-        return (
-          <Pressable
-            onPress={() => readable !== false && router.push(`/bpm/${item.id}`)}
-            style={({ pressed }) => [styles.card, { opacity: pressed ? 0.7 : 1 }]}
-          >
-            <View style={styles.row}>
-              <Text style={[styles.text, { flex: 1, fontWeight: '600' }]}>{item.name}</Text>
-              <Text style={styles.muted}>
-                {sort === 'added' && data.lastAdded[item.id]
-                  ? `${new Date(data.lastAdded[item.id]).toLocaleDateString()} · `
-                  : ''}
-                {item.trackCount} songs {readable !== false ? '›' : ''}
-              </Text>
-            </View>
-            {data.isMine(item) ? null : <Text style={styles.muted}>by {item.ownerName}</Text>}
-            {summary?.perPlaylist[item.id] ? (
-              <Text style={[styles.muted, { color: colors.warn }]}>
-                {summary.perPlaylist[item.id]} duplicate{summary.perPlaylist[item.id] === 1 ? '' : 's'}
-              </Text>
-            ) : null}
-            {readable === false ? (
-              <Text style={[styles.muted, { color: colors.warn }]}>
-                Spotify does not let the app read the songs of this playlist.
-              </Text>
-            ) : null}
-          </Pressable>
-        );
-      }}
-    />
+    <View style={styles.screen}>
+      <FlatList
+        contentContainerStyle={styles.content}
+        data={list}
+        keyExtractor={(p) => p.id}
+        ListHeaderComponent={header}
+        refreshControl={
+          <RefreshControl
+            refreshing={data.playlistsLoading}
+            onRefresh={data.refreshPlaylists}
+            tintColor={colors.accent}
+          />
+        }
+        ListEmptyComponent={
+          <Text style={styles.muted}>
+            {data.playlistsLoading ? 'Loading playlists…' : 'No playlists found. Pull down to reload.'}
+          </Text>
+        }
+        ListFooterComponent={<ManageTags />}
+        renderItem={({ item }) => {
+          const readable = data.canReadSongs(item.id);
+          return (
+            <Pressable
+              onPress={() => readable !== false && router.push(`/bpm/${item.id}`)}
+              style={({ pressed }) => [styles.card, { opacity: pressed ? 0.7 : 1 }]}
+            >
+              <View style={styles.row}>
+                <Text style={[styles.text, { flex: 1, fontWeight: '600' }]}>{item.name}</Text>
+                <Text style={styles.muted}>
+                  {sort === 'added' && data.lastAdded[item.id]
+                    ? `${new Date(data.lastAdded[item.id]).toLocaleDateString()} · `
+                    : ''}
+                  {item.trackCount} songs {readable !== false ? '›' : ''}
+                </Text>
+              </View>
+              {data.isMine(item) ? null : <Text style={styles.muted}>by {item.ownerName}</Text>}
+              {summary?.perPlaylist[item.id] ? (
+                <Text style={[styles.muted, { color: colors.warn }]}>
+                  {summary.perPlaylist[item.id]} duplicate{summary.perPlaylist[item.id] === 1 ? '' : 's'}
+                </Text>
+              ) : null}
+              {readable === false ? (
+                <Text style={[styles.muted, { color: colors.warn }]}>
+                  Spotify does not let the app read the songs of this playlist.
+                </Text>
+              ) : null}
+            </Pressable>
+          );
+        }}
+      />
+      <UndoBar />
+    </View>
   );
 }

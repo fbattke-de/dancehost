@@ -4,7 +4,7 @@
 
 DanceHost plays music from your Spotify account. You pick the songs that matter, and the app fills the rest of the night from your playlists, following your own mix rules, and can pick only songs with the tags you choose.
 
-This guide takes about five minutes. The pictures are design mockups, so the real app may look slightly different. This guide is for version 0.85.
+This guide takes about five minutes. The pictures are design mockups, so the real app may look slightly different. This guide is for version 0.86.
 
 <p>
 <img src="guide-images/01.webp" alt="Parties home screen with a New party button, the party in progress and past parties" width="240">
@@ -131,7 +131,7 @@ A mix says where auto-picked songs come from. Add playlists and give each a shar
 - **Collect songs with friends:** in Spotify, make a playlist collaborative and invite your friends. Everyone can add songs to it, and you can use it in a mix like any other playlist. To pick up newly added songs, pull down on the Playlists tab or restart the app.
 - **Filter:** tap **Advanced: filter** on a playlist (or **Edit** once it has one). The filter screen has two kinds: **Simple** and **Expression**. Each shows how many songs of the playlist fit, and the mix card shows the filter with that number.
 - **Simple** has a bpm range and song tags. **+ BPM range** limits the playlist to a tempo range, for example 120 to 150 bpm; leave one box empty for no limit on that side. **+ Song tags** uses only songs with **any of**, **all of** or **none of** some tags (songs without tags pass “none of”). A song must pass both.
-- **Expression** builds a filter by tapping: tags, **AND**, **OR**, **NOT**, brackets and tempo parts with **<**, **>**, **<=**, **>=** or **between**, such as “(slow OR blues) AND NOT hard AND BPM < 120”. AND is put in for you between two parts; tap it to switch to OR. AND goes before OR unless you use brackets, so “a OR b AND c” means “a OR (b AND c)”. “between” counts both ends. Tap any part to change or remove it, and ⌫ removes the last one. Until the filter is finished (a bracket still open, ending with AND) the screen says what is missing and **Done** waits. Switching from Simple to Expression starts from your simple filter.
+- **Expression** builds a filter by tapping: tags, **AND**, **OR**, **NOT**, brackets and tempo parts with **<**, **>**, **<=**, **>=** or **between**, such as “(slow OR blues) AND NOT hard AND BPM < 120”. AND is put in for you between two parts. AND goes before OR unless you use brackets, so “a OR b AND c” means “a OR (b AND c)”. “between” counts both ends. The orange bar is the **cursor**: new parts go there, and ⌫ removes the part before it. Tap a part or a gap to put the cursor there, or move it with **◀** and **▶**. So you can add brackets to a finished filter: put the cursor where they start and tap **(**, then where they end and tap **)**. To change a part, tap it again, or use the button next to ◀ ▶: it switches AND and OR, changes a tag or tempo, or removes a pair of brackets. Until the filter is finished (a bracket still open, ending with AND) the screen says what is missing and **Done** waits. Switching from Simple to Expression starts from your simple filter.
 - Tempos: the first time a filter uses bpm, the app looks up the tempo of every song in that playlist and keeps it on your phone, so later only new songs are looked up. Songs with no known tempo are left out of any filter that uses bpm. Tick **Only confirmed bpm** to use only songs whose tempo you set, tapped or confirmed yourself.
 - The mix list shows each filter, such as “Lindy Mid 70% (tagged medium)”. **Remove filter** on the filter screen takes it away.
 
@@ -203,6 +203,18 @@ A plan's menu has **Start as live party**, **New plan, same setup** (same struct
 - `Auto-generated` songs that follow the manual part. Each shows which mix picked it. Auto picks never repeat a song within the party, including songs you added by hand.
 
 **Undo:** after you add, move, spread, remove, replace or regenerate songs, a bar at the bottom says what changed, for example “Song replaced”. Tap **Undo** within five seconds to get the list back exactly as it was; a replacement song goes back into the pool and can still be picked later.
+
+The same bar appears for eight seconds in the rest of the app:
+
+- after you delete, rename or change a mix, structure, blend, party or plan. A deleted mix also comes back in the structures and blends that used it.
+- after you delete, rename or merge a song tag, or change a tag on several songs at once. A deleted tag comes back on its songs and in the filters of your mixes.
+- after you take a playlist, step, keyframe or filter part out while editing. Undo ends when you make the next change there.
+- after you set or confirm a tempo, import tempos or a setup, remove or change the backup playlist, or answer “Not the same song”.
+- after you remove duplicates from a playlist: the songs go back to their places in Spotify, but Spotify shows them as added today.
+
+Undo takes back only that one change. What you changed since then stays.
+
+**Unsaved changes:** if you go back from a mix, structure, blend or filter you changed, the app asks first: **Save and go back** (for a filter **Keep changes and go back**), **Discard changes** or **Keep editing**. If it can't be saved yet, for example because a mix has no playlist, the question says why and saving is grey. In a browser, closing or reloading the page asks as well, in the browser's own words.
 
 For more detail, set **Settings › Party list › Song details** to **Detailed**. Songs then show their tags between the bpm and the artist, such as “172 bpm · fast · hard · Count Basie”, and auto songs get an extra line with the mix and the playlist the song came from, such as “Lindy social › Lindy Fast”. A switch adds the mix's filters (bpm range and song tags) to that line. Switches below the setting choose which of these to show.
 
@@ -336,7 +348,7 @@ Turn on **Try to get song BPM from online sources** in Settings to see an estima
 ### Where to find it
 
 - **In a party or plan:** tap the song that is playing (or **Tap bpm** in the player bar). Its menu opens with the tempo panel. In a plan, **More actions…** shows the rest of the menu.
-- **Playlist screen:** on the **Playlists** tab tap a playlist, or tap **Set missing tempos** under a bpm range in a mix's simple filter. Filter by **All songs**, **Without tags**, **Without bpm** or **Unconfirmed**, and pick an **Order**. Tap **✓ Confirm** or **Tempo & tags…** on a song. Tap the selected filter again to refresh the list.
+- **Playlist screen:** on the **Playlists** tab tap a playlist, or tap **Tag songs** or **Set missing tempos** in a mix's simple filter. From a filter, going back returns you to it: what you changed there is kept, and the song counts include the new tags and tempos. Filter by **All songs**, **Without tags**, **Without bpm** or **Unconfirmed**, and pick an **Order**. Tap **✓ Confirm** or **Tempo & tags…** on a song. Tap the selected filter again to refresh the list.
 - **Tap through:** on the playlist screen, tap **▶ Start with the first song** to go through the list song by song, each playing from 25 %. **Use … & next** or **✓ Confirm … & next** saves and moves on, **Skip** goes on without saving, **Stop** ends it. Tags you tap at the top are saved right away; if you only set tags, **Next ⏭** moves on.
 
 <p>
@@ -384,4 +396,4 @@ Import replaces the settings, mixes, structures, blends and song tags on the dev
 
 ---
 
-*DanceHost user guide, version 0.85. Spotify is a trademark of Spotify AB, and this app isn't made or endorsed by Spotify.*
+*DanceHost user guide, version 0.86. Spotify is a trademark of Spotify AB, and this app isn't made or endorsed by Spotify.*

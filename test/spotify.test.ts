@@ -72,7 +72,7 @@ function playlist(ids: (string | null)[], failAdds = 0) {
     const body = init.body ? JSON.parse(init.body) : null;
     if (init.method === 'DELETE') {
       const gone = body.items.map((i: { uri: string }) => i.uri.split(':')[2]);
-      for (let i = now.length; i--; ) if (gone.includes(now[i])) now.splice(i, 1);
+      for (let i = now.length; i--;) if (gone.includes(now[i])) now.splice(i, 1);
     } else if (init.method === 'POST') {
       if (failAdds-- > 0) return json({ error: { message: 'Oops' } }, 500);
       now.splice(body.position, 0, body.uris[0].split(':')[2]);
@@ -108,4 +108,36 @@ test('nothing is removed when the song to keep is no longer in the playlist', as
   const now = playlist(['x', 'b']);
   await assert.rejects(client().removeCopies('p', ['x'], 'keep'), /Check again/);
   assert.deepEqual(now, ['x', 'b']);
+});
+
+test('removed copies go back to their places', async () => {
+  const start = ['a', 'x', null, 'keep', 'b', 'x', 'keep'];
+  const now = playlist(start);
+  const undo = await client().removeCopies('p', ['x'], 'keep');
+  assert.deepEqual(now, ['a', null, 'keep', 'b']);
+  await client().restoreCopies(undo);
+  assert.deepEqual(now, start);
+  await client().restoreCopies(undo);
+  assert.deepEqual(now, start, 'nothing is added twice');
+});
+
+test('in a playlist changed since, a removed song goes behind the one it followed', async () => {
+  const now = playlist(['a', 'b', 'x', 'c']);
+  const undo = await client().removeCopies('p', ['x']);
+  now.splice(0, now.length, 'new', 'c', 'b');
+  await client().restoreCopies(undo);
+  assert.deepEqual(now, ['new', 'c', 'b', 'x']);
+});
+
+test('putting copies back is tried again without adding one twice', async () => {
+  const start = ['x', 'a', 'x', 'b'];
+  const now = playlist(start, 1);
+  const undo = await client().removeCopies('p', ['x']);
+  const job = client().restoreCopies(undo);
+  for (let i = 0; i < 50; i++) {
+    await new Promise((r) => setImmediate(r));
+    mock.timers.tick(200);
+  }
+  await job;
+  assert.deepEqual(now, start);
 });

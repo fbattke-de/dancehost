@@ -1,4 +1,6 @@
 /** Stand-ins for the native modules, for the tests in this folder (see run.mjs). */
+import { useEffect, useId, useRef, useSyncExternalStore } from 'react';
+
 type Fn = (...a: any[]) => any;
 
 export const device = {
@@ -7,6 +9,8 @@ export const device = {
   secrets: new Map<string, string>(),
   /** Storage keys whose next reads fail (key: how many times). */
   failReads: new Map<string, number>(),
+  /** A storage key that is only read once `until` is done. */
+  slowRead: null as null | { key: string; until: Promise<void> },
   awake: false,
   service: false,
   appState: new Set<(s: string) => void>(),
@@ -14,8 +18,11 @@ export const device = {
   remote: null as null | Record<string, Fn>,
 };
 export function resetDevice() {
-  Object.assign(device, { os: 'android', awake: false, service: false, remote: null });
+  Object.assign(device, { os: 'android', awake: false, service: false, remote: null, slowRead: null });
   device.store.clear();
+  nav.went = [];
+  nav.blocked.clear();
+  nav.focus(true);
   device.secrets.clear();
   device.failReads.clear();
   device.appState.clear();
@@ -35,18 +42,69 @@ export const AppState = {
 };
 // Screen elements: plain tags in the test tree, with the props the app gave them.
 export const View = 'View';
+export const PanResponder = { create: () => ({ panHandlers: {} }) };
 export const Text = 'Text';
 export const TextInput = 'TextInput';
 export const Pressable = 'Pressable';
 export const ActivityIndicator = 'ActivityIndicator';
 export const Image = 'Image';
 export const ScrollView = 'ScrollView';
+export const FlatList = 'FlatList';
 export const Modal = 'Modal';
 export const Switch = 'Switch';
 export const StyleSheet = { create: <T>(s: T) => s, hairlineWidth: 1 };
 export const Linking = { openURL: async () => undefined };
 export const Alert = { alert: () => undefined };
 export const PermissionsAndroid = { request: async () => 'granted' };
+
+export const SafeAreaView = 'SafeAreaView';
+export const useSafeAreaInsets = () => ({ top: 0, bottom: 0, left: 0, right: 0 });
+/** The open screen: where the app went, and what holds it back (see usePreventRemove). */
+export const nav = {
+  id: '',
+  went: [] as string[],
+  blocked: new Map<string, Fn>(),
+  focused: true,
+  watchers: new Set<() => void>(),
+  /** Another screen opens on top (false) or closes again (true). */
+  focus(on: boolean) {
+    nav.focused = on;
+    for (const w of nav.watchers) w();
+  },
+  /** Any way out of the screen: back arrow, back button, swipe. */
+  leave(to: string) {
+    const asks = [...nav.blocked.values()];
+    if (!asks.length) nav.went.push(to);
+    for (const ask of asks) ask({ repeat: () => nav.went.push(to) });
+  },
+};
+export const router = {
+  push: (to: string) => nav.went.push(to),
+  back: () => nav.leave('back'),
+  replace: (to: string) => nav.leave(to),
+  canGoBack: () => true,
+};
+export const Stack = { Screen: () => null };
+export const useLocalSearchParams = () => ({ id: nav.id });
+export const useIsFocused = () =>
+  useSyncExternalStore(
+    (w) => {
+      nav.watchers.add(w);
+      return () => nav.watchers.delete(w);
+    },
+    () => nav.focused,
+  );
+export const usePreventRemove = (on: boolean, ask: Fn) => {
+  const id = useId();
+  const latest = useRef(ask);
+  useEffect(() => {
+    latest.current = ask;
+    if (!on) return;
+    nav.blocked.set(id, (e) => latest.current(e));
+    return () => void nav.blocked.delete(id);
+  });
+  return () => nav.blocked.delete(id);
+};
 
 export const activateKeepAwakeAsync = async () => void (device.awake = true);
 export const deactivateKeepAwake = async () => void (device.awake = false);
@@ -71,6 +129,7 @@ export const requireOptionalNativeModule = () =>
 export default {
   // Storage
   getItem: async (k: string) => {
+    if (device.slowRead?.key === k) await device.slowRead.until;
     const n = device.failReads.get(k) ?? 0;
     if (n > 0) {
       device.failReads.set(k, n - 1);

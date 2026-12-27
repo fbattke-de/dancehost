@@ -101,7 +101,7 @@ test('tapping again after a pause counts only the new taps', async () => {
 
 test('½ and ×2 work on a tempo set by hand, never on the taps', async () => {
   await open('android');
-  await act(async () => setBpm(track.id, 100));
+  await act(async () => void (await setBpm(track.id, 100)));
   await press('½');
   assert.match(textOf(pad()), /^50 bpm/);
   await tap(5, BPM_70);

@@ -4,6 +4,7 @@ import { TempoPanel } from '../../components/TempoPanel';
 import { FlatList, Pressable, Text, View } from 'react-native';
 import { Sheet } from '../../components/Sheet';
 import { TagChips, TagLine } from '../../components/SongTags';
+import { UndoBar } from '../../components/UndoBar';
 import { Banner, Button, colors, Loading, styles } from '../../components/ui';
 import type { Track } from '../../engine/types';
 import {
@@ -19,6 +20,7 @@ import {
 import { formatMs } from '../../lib/format';
 import { useData } from '../../state/data';
 import { useParty } from '../../state/party';
+import { offerUndo } from '../../state/undo';
 
 /**
  * One song: its tags and tempo, Confirm for an online tempo, and "Tempo & tags…" to open the
@@ -112,7 +114,12 @@ const SongRow = React.memo(function SongRow({
         <View style={styles.row}>
           <View style={{ flex: 1 }} />
           {shown != null && !manual ? (
-            <Button small kind="secondary" title="✓ Confirm" onPress={() => void confirmBpm(track.id)} />
+            <Button
+              small
+              kind="secondary"
+              title="✓ Confirm"
+              onPress={() => void confirmBpm(track.id).then((undo) => offerUndo(`${shown} bpm confirmed`, undo))}
+            />
           ) : null}
           <Button
             small
@@ -443,6 +450,9 @@ export default function BpmScreen() {
         )}
       />
 
+      <View style={{ height: 0, zIndex: 5 }}>
+        <UndoBar />
+      </View>
       {run && runTrack ? (
         <TempoPanel
           key={runTrack.id}

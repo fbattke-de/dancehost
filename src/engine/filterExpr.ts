@@ -14,14 +14,25 @@ type Node =
 const isOperand = (t: FilterToken | undefined) => !!t && (t.k === 'tag' || t.k === 'bpm' || t.k === ')');
 const isStart = (t: FilterToken) => t.k === 'tag' || t.k === 'bpm' || t.k === 'not' || t.k === '(';
 
+/** What is wrong with a part that follows another one (undefined: it is the first), or null. */
+function pairError(before: FilterToken | undefined, t: FilterToken): string | null {
+  if (isStart(t)) return isOperand(before) ? 'Two parts follow each other: put AND or OR between them.' : null;
+  if (isOperand(before)) return null;
+  if (before?.k === '(' && t.k === ')') return 'A pair of brackets is empty.';
+  return `${t.k.toUpperCase()} needs a tag or a BPM part before it.`;
+}
+
 /** Parses the tokens, or returns an error message for the person. Empty: null (no filter). */
 function parse(tokens: FilterToken[]): { node: Node | null; error: string | null } {
   if (tokens.length === 0) return { node: null, error: null };
-  let i = 0;
   const fail = (error: string) => ({ node: null, error });
   const last = tokens[tokens.length - 1];
   const open = openBrackets(tokens);
-  if (open < 0) return fail('A ) has no ( before it. Remove it.');
+  if (open < 0) return fail('A ) has no ( before it. Add ( where the brackets start, or remove the ).');
+  for (let j = 0; j < tokens.length; j++) {
+    const error = pairError(tokens[j - 1], tokens[j]);
+    if (error) return fail(error);
+  }
   if (last.k === 'and' || last.k === 'or' || last.k === 'not' || last.k === '(')
     return fail(
       `The filter ends with ${last.k === '(' ? '(' : last.k.toUpperCase()}. Add a tag or a BPM part to finish it.`,
@@ -30,69 +41,33 @@ function parse(tokens: FilterToken[]): { node: Node | null; error: string | null
     return fail(
       open === 1 ? 'A bracket is still open. Add ) to finish the filter.' : `${open} brackets are still open.`,
     );
-  let error: string | null = null;
-  const orExpr = (): Node | null => {
+  // From here on every part has what it needs next to it.
+  let i = 0;
+  const orExpr = (): Node => {
     let l = andExpr();
-    while (l && tokens[i]?.k === 'or') {
+    while (tokens[i]?.k === 'or') {
       i++;
-      const r = andExpr();
-      if (!r) return null;
-      l = { k: 'or', l, r };
+      l = { k: 'or', l, r: andExpr() };
     }
     return l;
   };
-  const andExpr = (): Node | null => {
+  const andExpr = (): Node => {
     let l = unary();
-    while (l && tokens[i]?.k === 'and') {
+    while (tokens[i]?.k === 'and') {
       i++;
-      const r = unary();
-      if (!r) return null;
-      l = { k: 'and', l, r };
+      l = { k: 'and', l, r: unary() };
     }
     return l;
   };
-  const unary = (): Node | null => {
-    const t = tokens[i];
-    if (!t) {
-      error = 'Something is missing at the end.';
-      return null;
-    }
-    if (t.k === 'not') {
-      i++;
-      const x = unary();
-      return x ? { k: 'not', x } : null;
-    }
-    if (t.k === 'tag' || t.k === 'bpm') {
-      i++;
-      return t;
-    }
-    if (t.k === '(') {
-      i++;
-      if (tokens[i]?.k === ')') {
-        error = 'A pair of brackets is empty.';
-        return null;
-      }
-      const x = orExpr();
-      if (!x) return null;
-      if (tokens[i]?.k !== ')') {
-        error = 'A bracket is still open. Add ) to finish the filter.';
-        return null;
-      }
-      i++;
-      return x;
-    }
-    error = `${t.k === ')' ? ')' : t.k.toUpperCase()} needs a tag or a BPM part before it.`;
-    return null;
+  const unary = (): Node => {
+    const t = tokens[i++];
+    if (t.k === 'not') return { k: 'not', x: unary() };
+    if (t.k !== '(') return t as Extract<FilterToken, { k: 'tag' | 'bpm' }>;
+    const x = orExpr();
+    i++; // its )
+    return x;
   };
-  const node = orExpr();
-  if (!node) return fail(error ?? 'The filter is not finished.');
-  if (i < tokens.length) {
-    const t = tokens[i];
-    return fail(
-      isStart(t) ? 'Two parts follow each other: put AND or OR between them.' : 'The filter is not finished.',
-    );
-  }
-  return { node, error: null };
+  return { node: orExpr(), error: null };
 }
 
 /** How many brackets are open at the end (negative: a ) too many somewhere). */
@@ -179,29 +154,60 @@ export function exprText(tokens: FilterToken[] | undefined): string {
   return (tokens ?? []).map(tokenText).join(' ').replace(/\( /g, '(').replace(/ \)/g, ')');
 }
 
+/** An expression being edited, and where its cursor is: before the part with this index (0: at the start). */
+export interface Edited {
+  tokens: FilterToken[];
+  cursor: number;
+}
+
+const isJoin = (t: FilterToken | undefined) => t?.k === 'and' || t?.k === 'or';
+const splice = (tokens: FilterToken[], at: number, remove: number, ...add: FilterToken[]) => [
+  ...tokens.slice(0, at),
+  ...add,
+  ...tokens.slice(at + remove),
+];
+
 /**
- * Adds a part at the end. AND is put in for you between two parts; AND or OR right after AND or OR
- * replaces it.
+ * Adds a part at the cursor, which then stands behind it. AND is put in for you between two parts;
+ * AND or OR next to an AND or OR replaces it. A bracket or NOT goes to the side of a neighbouring
+ * AND or OR where it can stand: "a | OR b" and ( gives "a OR ( b".
  */
-export function addToken(tokens: FilterToken[], t: FilterToken): FilterToken[] {
-  const last = tokens[tokens.length - 1];
-  if (t.k === 'and' || t.k === 'or') {
-    if (last?.k === 'and' || last?.k === 'or') return [...tokens.slice(0, -1), t];
-    return isOperand(last) ? [...tokens, t] : tokens;
+export function insertToken({ tokens, cursor }: Edited, t: FilterToken): Edited {
+  let at = cursor;
+  if (isJoin(t)) {
+    if (isJoin(tokens[at - 1])) return { tokens: splice(tokens, at - 1, 1, t), cursor: at };
+    if (isJoin(tokens[at])) return { tokens: splice(tokens, at, 1, t), cursor: at + 1 };
+    return canJoin(tokens, at) ? { tokens: splice(tokens, at, 0, t), cursor: at + 1 } : { tokens, cursor };
   }
-  if (t.k === ')') return canClose(tokens) ? [...tokens, t] : tokens;
-  return isOperand(last) ? [...tokens, { k: 'and' }, t] : [...tokens, t];
+  if (t.k === ')') {
+    if (!canClose(tokens, at)) return { tokens, cursor };
+    if (isJoin(tokens[at - 1])) at--;
+  } else if ((t.k === '(' || t.k === 'not') && isOperand(tokens[at - 1]) && isJoin(tokens[at])) at++;
+  const add: FilterToken[] = t.k !== ')' && isOperand(tokens[at - 1]) ? [{ k: 'and' }, t] : [t];
+  const behind = at + add.length;
+  // Something that needs a joint follows directly.
+  if (isOperand(t) && tokens[at] && isStart(tokens[at])) add.push({ k: 'and' });
+  return { tokens: splice(tokens, at, 0, ...add), cursor: behind };
 }
 
-/** AND or OR can come next. */
-export function canJoin(tokens: FilterToken[]): boolean {
-  const last = tokens[tokens.length - 1];
-  return isOperand(last) || last?.k === 'and' || last?.k === 'or';
+/** Adds a part at the end. */
+export function addToken(tokens: FilterToken[], t: FilterToken): FilterToken[] {
+  return insertToken({ tokens, cursor: tokens.length }, t).tokens;
 }
 
-/** ) can come next: a bracket is open and the part before is finished. */
-export function canClose(tokens: FilterToken[]): boolean {
-  return openBrackets(tokens) > 0 && isOperand(tokens[tokens.length - 1]) && tokens[tokens.length - 1].k !== '(';
+/** Takes out just the part before the cursor (⌫), also if the expression is unfinished then. */
+export function backspace({ tokens, cursor }: Edited): Edited {
+  return cursor > 0 ? { tokens: splice(tokens, cursor - 1, 1), cursor: cursor - 1 } : { tokens, cursor };
+}
+
+/** AND or OR can go here. */
+export function canJoin(tokens: FilterToken[], cursor = tokens.length): boolean {
+  return isOperand(tokens[cursor - 1]) || isJoin(tokens[cursor - 1]) || isJoin(tokens[cursor]);
+}
+
+/** ) can go here: the part before it is finished. Its ( may still be missing. */
+export function canClose(tokens: FilterToken[], cursor = tokens.length): boolean {
+  return isOperand(tokens[isJoin(tokens[cursor - 1]) && cursor < tokens.length ? cursor - 2 : cursor - 1]);
 }
 
 /** The index of the bracket that matches the bracket at i, or -1. */
@@ -221,8 +227,13 @@ function matchingBracket(tokens: FilterToken[], i: number): number {
  * the AND or OR that joined it; a bracket goes with its partner.
  */
 export function removeToken(tokens: FilterToken[], i: number): FilterToken[] {
+  return removeAt({ tokens, cursor: 0 }, i).tokens;
+}
+
+/** removeToken in the editor: the cursor stays between the parts it was between. */
+export function removeAt({ tokens, cursor }: Edited, i: number): Edited {
   const t = tokens[i];
-  if (!t) return tokens;
+  if (!t) return { tokens, cursor };
   const drop = new Set<number>([i]);
   if (t.k === '(' || t.k === ')') {
     const j = matchingBracket(tokens, i);
@@ -235,15 +246,15 @@ export function removeToken(tokens: FilterToken[], i: number): FilterToken[] {
     if (before && (before.k === 'and' || before.k === 'or')) drop.add(s - 1);
     else if (after && (after.k === 'and' || after.k === 'or')) drop.add(i + 1);
   }
-  let out = tokens.filter((_, j) => !drop.has(j));
+  const left = tokens.map((_, j) => j).filter((j) => !drop.has(j));
   // Brackets left around nothing go too.
-  for (let j = 0; j < out.length - 1; j++) {
-    if (out[j].k === '(' && out[j + 1].k === ')') {
-      out = [...out.slice(0, j), ...out.slice(j + 2)];
+  for (let j = 0; j < left.length - 1; j++) {
+    if (tokens[left[j]].k === '(' && tokens[left[j + 1]].k === ')') {
+      left.splice(j, 2);
       j = Math.max(-1, j - 2);
     }
   }
-  return out;
+  return { tokens: left.map((j) => tokens[j]), cursor: left.filter((j) => j < cursor).length };
 }
 
 /** Changes the part at i (AND ⇄ OR, another tag, another BPM part). */
@@ -284,4 +295,21 @@ export function simpleToExpr(e: Pick<RulesetEntry, 'tags' | 'tagMode' | 'bpmMin'
     else out.push({ k: 'bpm', op: '<=', a: e.bpmMax! });
   }
   return out;
+}
+
+/** Two versions of a filter with nothing in one that the other lacks. Only looking at the other kind is no change. */
+export function sameFilter(a: RulesetEntry, b: RulesetEntry): boolean {
+  const text = (e: RulesetEntry) => {
+    // An expression that says the same as the simple filter adds nothing.
+    const own = !e.expr?.length || JSON.stringify(e.expr) === JSON.stringify(simpleToExpr(e));
+    return JSON.stringify([
+      [...(e.tags ?? [])].sort(),
+      e.tags?.length ? (e.tagMode ?? 'any') : null,
+      e.bpmMin ?? null,
+      e.bpmMax ?? null,
+      !!e.onlyConfirmed,
+      own ? null : [e.filterMode ?? 'simple', e.expr],
+    ]);
+  };
+  return text(a) === text(b);
 }

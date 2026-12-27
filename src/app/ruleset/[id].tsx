@@ -6,10 +6,14 @@ import { ScrollView, Text, View } from 'react-native';
 import { PlaylistPicker } from '../../components/PlaylistPicker';
 import { FilterEditor, FilterSummary } from '../../components/FilterEditor';
 import { Banner, Button, colors, confirm, Field, IconButton, styles } from '../../components/ui';
-import { rebalance, validateRuleset } from '../../engine/generator';
+import { useLeaveGuard } from '../../components/LeaveGuard';
+import { whenLoaded } from '../../components/whenLoaded';
+import { UndoBar } from '../../components/UndoBar';
+import { hasFilter, rebalance, validateRuleset } from '../../engine/generator';
 import { Slider } from '../../components/Slider';
 import type { Ruleset, RulesetEntry } from '../../engine/types';
 import { useData } from '../../state/data';
+import { useDraft } from '../../state/undo';
 import { usedNote, whereUsed } from '../../lib/rules';
 
 function evenSplit(n: number): number[] {
@@ -17,11 +21,13 @@ function evenSplit(n: number): number[] {
   return Array.from({ length: n }, (_, i) => base + (i < 100 - base * n ? 1 : 0));
 }
 
-export default function RulesetEditor() {
+function RulesetEditor() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const data = useData();
   const existing = data.rulesets.find((r) => r.id === id);
-  const [draft, setDraft] = useState<Ruleset>(() => existing ?? { id: id!, name: 'New mix', entries: [] });
+  const { draft, changed, change, changeWithUndo, rename } = useDraft<Ruleset>(
+    () => existing ?? { id: id!, name: 'New mix', entries: [] },
+  );
   const [picking, setPicking] = useState(false);
   const [filterAt, setFilterAt] = useState<number | null>(null);
   const errors = validateRuleset(draft);
@@ -43,142 +49,168 @@ export default function RulesetEditor() {
     const from =
       base.current && base.current.length === draft.entries.length ? base.current : draft.entries.map((e) => e.percent);
     const next = rebalance(from, index, value);
-    setDraft((d) => ({ ...d, entries: d.entries.map((e, i) => ({ ...e, percent: next[i] ?? e.percent })) }));
+    change((d) => ({ ...d, entries: d.entries.map((e, i) => ({ ...e, percent: next[i] ?? e.percent })) }));
   };
 
+  /** Why it can't be saved yet. */
+  const problem = errors[0] ?? (draft.name.trim() ? null : 'It needs a name.');
+  const save = () => data.saveRuleset({ ...draft, name: draft.name.trim() });
+  const guard = useLeaveGuard({
+    changed,
+    name: draft.name.trim() ? `“${draft.name.trim()}”` : 'this mix',
+    problem,
+    onSave: save,
+  });
+
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <Stack.Screen options={{ title: existing ? 'Edit mix' : 'New mix' }} />
-      <Field value={draft.name} onChangeText={(name) => setDraft({ ...draft, name })} placeholder="Mix name" />
-      <Text style={styles.muted}>Changing one percentage adjusts the others so the total stays at 100%.</Text>
+    <View style={styles.screen}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <Stack.Screen options={{ title: existing ? 'Edit mix' : 'New mix' }} />
+        <Field value={draft.name} onChangeText={rename} placeholder="Mix name" />
+        <Text style={styles.muted}>Changing one percentage adjusts the others so the total stays at 100%.</Text>
 
-      {draft.entries.map((e, i) => (
-        <View key={i} style={styles.card}>
-          <View style={styles.row}>
-            <Text style={[styles.text, { flex: 1, fontWeight: '600' }]}>{nameOf(e)}</Text>
-            <IconButton
-              label="✕"
-              color={colors.danger}
-              onPress={() => {
-                const rest = draft.entries.filter((_, j) => j !== i);
-                const split = rest.length ? evenSplit(rest.length) : [];
-                setDraft({ ...draft, entries: rest.map((x, j) => ({ ...x, percent: split[j] })) });
-              }}
-            />
+        {draft.entries.map((e, i) => (
+          <View key={i} style={styles.card}>
+            <View style={styles.row}>
+              <Text style={[styles.text, { flex: 1, fontWeight: '600' }]}>{nameOf(e)}</Text>
+              <IconButton
+                label="✕"
+                color={colors.danger}
+                onPress={() => {
+                  const rest = draft.entries.filter((_, j) => j !== i);
+                  const split = rest.length ? evenSplit(rest.length) : [];
+                  changeWithUndo(`“${nameOf(e)}” removed`, {
+                    ...draft,
+                    entries: rest.map((x, j) => ({ ...x, percent: split[j] })),
+                  });
+                }}
+              />
+            </View>
+            {data.canReadSongs(e.playlistId) === false ? (
+              <Text style={[styles.muted, { color: colors.warn }]}>Spotify does not let the app read its songs.</Text>
+            ) : null}
+            <View style={styles.row}>
+              <Slider value={e.percent} onChange={(v) => setPercent(i, v)} onStart={startEdit} onEnd={endEdit} />
+              <PercentField value={e.percent} onFocus={startEdit} onBlur={endEdit} onChange={(v) => setPercent(i, v)} />
+              <Text style={styles.text}>%</Text>
+            </View>
+            <FilterSummary entry={e} onEdit={() => setFilterAt(i)} />
           </View>
-          {data.canReadSongs(e.playlistId) === false ? (
-            <Text style={[styles.muted, { color: colors.warn }]}>Spotify does not let the app read its songs.</Text>
-          ) : null}
-          <View style={styles.row}>
-            <Slider value={e.percent} onChange={(v) => setPercent(i, v)} onStart={startEdit} onEnd={endEdit} />
-            <PercentField value={e.percent} onFocus={startEdit} onBlur={endEdit} onChange={(v) => setPercent(i, v)} />
-            <Text style={styles.text}>%</Text>
-          </View>
-          <FilterSummary entry={e} onEdit={() => setFilterAt(i)} />
+        ))}
+
+        <View style={styles.row}>
+          <Button kind="secondary" title="+ Add playlist" onPress={() => setPicking(true)} style={{ flex: 1 }} />
+          <Button
+            kind="ghost"
+            title="Even split"
+            disabled={draft.entries.length < 2}
+            onPress={() => {
+              const split = evenSplit(draft.entries.length);
+              changeWithUndo('Split evenly', {
+                ...draft,
+                entries: draft.entries.map((e, i) => ({ ...e, percent: split[i] })),
+              });
+            }}
+          />
         </View>
-      ))}
 
-      <View style={styles.row}>
-        <Button kind="secondary" title="+ Add playlist" onPress={() => setPicking(true)} style={{ flex: 1 }} />
+        {draft.entries.length > 0 ? (
+          <Text style={styles.muted}>
+            You can add the same playlist again, for example with another filter: 80% slow songs and 20% fast ones from
+            one playlist.
+          </Text>
+        ) : null}
+        <Text style={[styles.text, { color: total === 100 ? colors.ok : colors.danger }]}>Total: {total}%</Text>
+        {errors.map((e) => (
+          <Banner key={e} text={e} color={colors.danger} />
+        ))}
+
         <Button
-          kind="ghost"
-          title="Even split"
-          disabled={draft.entries.length < 2}
+          title="Save"
+          disabled={!!problem}
           onPress={() => {
-            const split = evenSplit(draft.entries.length);
-            setDraft({ ...draft, entries: draft.entries.map((e, i) => ({ ...e, percent: split[i] })) });
+            save();
+            guard.leave();
           }}
         />
-      </View>
+        {existing ? (
+          <Button
+            kind="secondary"
+            title="Clone mix"
+            onPress={() => {
+              const copy = {
+                ...draft,
+                id: newKey(),
+                name: numberedName(
+                  draft.name,
+                  data.rulesets.map((x) => x.name),
+                ),
+              };
+              data.saveRuleset(copy);
+              guard.leave(() => router.replace(`/ruleset/${copy.id}`));
+            }}
+          />
+        ) : null}
+        {existing ? (
+          <Button
+            kind="danger"
+            title="Delete mix"
+            onPress={async () => {
+              if (
+                await confirm(
+                  'Delete mix',
+                  `Delete "${existing.name}"?${usedNote(whereUsed(data, 'ruleset', existing.id))}`,
+                  'Delete',
+                )
+              ) {
+                data.deleteRuleset(existing.id);
+                guard.leave();
+              }
+            }}
+          />
+        ) : null}
 
-      {draft.entries.length > 0 ? (
-        <Text style={styles.muted}>
-          You can add the same playlist again, for example with another filter: 80% slow songs and 20% fast ones from
-          one playlist.
-        </Text>
-      ) : null}
-      <Text style={[styles.text, { color: total === 100 ? colors.ok : colors.danger }]}>Total: {total}%</Text>
-      {errors.map((e) => (
-        <Banner key={e} text={e} color={colors.danger} />
-      ))}
-
-      <Button
-        title="Save"
-        disabled={errors.length > 0 || !draft.name.trim()}
-        onPress={() => {
-          data.saveRuleset({ ...draft, name: draft.name.trim() });
-          router.back();
-        }}
-      />
-      {existing ? (
-        <Button
-          kind="secondary"
-          title="Clone mix"
-          onPress={() => {
-            const copy = {
-              ...draft,
-              id: newKey(),
-              name: numberedName(
-                draft.name,
-                data.rulesets.map((x) => x.name),
-              ),
-            };
-            data.saveRuleset(copy);
-            router.replace(`/ruleset/${copy.id}`);
+        <FilterEditor
+          entry={filterAt != null ? (draft.entries[filterAt] ?? null) : null}
+          title={`${filterAt != null && draft.entries[filterAt] ? nameOf(draft.entries[filterAt]) : ''} filter`}
+          backTitle={draft.name.trim() || 'Mix'}
+          onClose={() => setFilterAt(null)}
+          onDone={(next) => {
+            const at = filterAt;
+            const old = at != null ? draft.entries[at] : null;
+            setFilterAt(null);
+            if (!old || JSON.stringify(old) === JSON.stringify(next)) return;
+            const changed = { ...draft, entries: draft.entries.map((x, j) => (j === at ? next : x)) };
+            if (hasFilter(old)) changeWithUndo(hasFilter(next) ? 'Filter changed' : 'Filter removed', changed);
+            else change(changed);
           }}
         />
-      ) : null}
-      {existing ? (
-        <Button
-          kind="danger"
-          title="Delete mix"
-          onPress={async () => {
-            if (
-              await confirm(
-                'Delete mix',
-                `Delete "${existing.name}"?${usedNote(whereUsed(data, 'ruleset', existing.id))}`,
-                'Delete',
-              )
-            ) {
-              data.deleteRuleset(existing.id);
-              router.back();
-            }
+        <PlaylistPicker
+          visible={picking}
+          title="Add playlist"
+          onClose={() => setPicking(false)}
+          onPick={(p) => {
+            const entries = [...draft.entries, { playlistId: p.id, playlistName: p.name, percent: 0 }];
+            const percents =
+              entries.length === 1
+                ? [100]
+                : rebalance(
+                    entries.map((e) => e.percent),
+                    entries.length - 1,
+                    Math.round(100 / entries.length),
+                  );
+            change({ ...draft, entries: entries.map((e, i) => ({ ...e, percent: percents[i] })) });
+            setPicking(false);
           }}
         />
-      ) : null}
-
-      <FilterEditor
-        entry={filterAt != null ? (draft.entries[filterAt] ?? null) : null}
-        title={`${filterAt != null && draft.entries[filterAt] ? nameOf(draft.entries[filterAt]) : ''} filter`}
-        backTitle={draft.name.trim() || 'Mix'}
-        onClose={() => setFilterAt(null)}
-        onDone={(next) => {
-          const at = filterAt;
-          setDraft((d) => ({ ...d, entries: d.entries.map((x, j) => (j === at ? next : x)) }));
-          setFilterAt(null);
-        }}
-      />
-      <PlaylistPicker
-        visible={picking}
-        title="Add playlist"
-        onClose={() => setPicking(false)}
-        onPick={(p) => {
-          const entries = [...draft.entries, { playlistId: p.id, playlistName: p.name, percent: 0 }];
-          const percents =
-            entries.length === 1
-              ? [100]
-              : rebalance(
-                  entries.map((e) => e.percent),
-                  entries.length - 1,
-                  Math.round(100 / entries.length),
-                );
-          setDraft({ ...draft, entries: entries.map((e, i) => ({ ...e, percent: percents[i] })) });
-          setPicking(false);
-        }}
-      />
-    </ScrollView>
+      </ScrollView>
+      <UndoBar />
+      {guard.question}
+    </View>
   );
 }
+
+export default whenLoaded(RulesetEditor);
 
 /** Number box for a percentage: free typing, applied as you type, tidied up when you leave it. */
 function PercentField({

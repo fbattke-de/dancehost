@@ -1,24 +1,31 @@
-import { router } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import { router, useIsFocused } from 'expo-router';
+import React, { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  addToken,
+  backspace,
   bpmPartText,
   canClose,
   canJoin,
   exprError,
-  removeToken,
+  insertToken,
+  removeAt,
   replaceToken,
+  sameFilter,
   simpleToExpr,
+  tokenText,
+  type Edited,
 } from '../engine/filterExpr';
 import { entryMatches, hasBpmRange, hasFilter, usesBpm, usesExpr, filterText } from '../engine/generator';
 import { hasTagFilter, matchesTags, tagFilterText } from '../engine/songTags';
 import type { BpmOp, FilterToken, RulesetEntry, Track } from '../engine/types';
 import { bpmOf, ensureBpm, isManualBpm } from '../lib/bpm';
 import { useData } from '../state/data';
+import { dismissUndo, offerUndo } from '../state/undo';
 import { Sheet } from './Sheet';
 import { Button, Chip, colors, Field, palette, styles } from './ui';
+import { useLeaveGuard } from './LeaveGuard';
+import { UndoBar } from './UndoBar';
 
 /** A tag's own colour, the same everywhere in the filter. */
 export function tagColor(tag: string): string {
@@ -30,7 +37,7 @@ export function tagColor(tag: string): string {
 const label = { fontSize: 11, fontWeight: '700' as const, letterSpacing: 1.2, color: colors.muted };
 
 /** One part of an expression, as the filter shows it. */
-function TokenView({ t, onPress }: { t: FilterToken; onPress?: () => void }) {
+function TokenView({ t, onPress, tall }: { t: FilterToken; onPress?: () => void; tall?: boolean }) {
   let inner: React.ReactNode;
   if (t.k === 'tag') {
     const c = tagColor(t.tag);
@@ -63,30 +70,85 @@ function TokenView({ t, onPress }: { t: FilterToken; onPress?: () => void }) {
   }
   if (!onPress) return <>{inner}</>;
   return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => ({
+        opacity: pressed ? 0.6 : 1,
+        ...(tall ? { minWidth: 24, height: 44, alignItems: 'center', justifyContent: 'center' } : null),
+      })}
+    >
       {inner}
     </Pressable>
   );
 }
 
 /** An expression as coloured parts. */
-export function ExprTokens({
-  tokens,
-  onPress,
-  children,
-}: {
-  tokens: FilterToken[];
-  onPress?: (i: number) => void;
-  /** Shown after the last part (the cursor). */
-  children?: React.ReactNode;
-}) {
+function ExprTokens({ tokens }: { tokens: FilterToken[] }) {
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
       {tokens.map((t, i) => (
-        <TokenView key={i} t={t} onPress={onPress ? () => onPress(i) : undefined} />
+        <TokenView key={i} t={t} />
       ))}
-      {children}
     </View>
+  );
+}
+
+/** A place between two parts, as high as a thumb needs; shows the cursor when it is there. */
+function Gap({ on, label, wide, onPress }: { on: boolean; label: string; wide?: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: on }}
+      onPress={onPress}
+      style={{ width: wide ? 24 : 16, height: 44, alignItems: 'center', justifyContent: 'center' }}
+    >
+      <View style={{ width: 3, height: 32, borderRadius: 2, backgroundColor: on ? colors.accent : 'transparent' }} />
+    </Pressable>
+  );
+}
+
+/**
+ * The expression while it is edited. Tapping a part puts the cursor behind it, and tapping the part
+ * the cursor is already behind changes it; tapping a gap puts the cursor there, and the empty space
+ * puts it at the end.
+ */
+function ExprBox({
+  tokens,
+  cursor,
+  error,
+  onCursor,
+  onEdit,
+}: Edited & { error: boolean; onCursor: (at: number) => void; onEdit: (i: number) => void }) {
+  return (
+    <Pressable
+      onPress={() => onCursor(tokens.length)}
+      style={{
+        borderWidth: 2,
+        borderColor: error ? colors.danger : colors.accent,
+        borderRadius: 16,
+        paddingHorizontal: 6,
+        paddingVertical: 8,
+        minHeight: 100,
+        backgroundColor: colors.card,
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        alignContent: 'flex-start',
+      }}
+    >
+      <Gap wide on={cursor === 0} label="Cursor to the start" onPress={() => onCursor(0)} />
+      {tokens.map((t, i) => (
+        <View key={i} style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <TokenView t={t} tall onPress={() => (cursor === i + 1 ? onEdit(i) : onCursor(i + 1))} />
+          <Gap on={cursor === i + 1} label={`Cursor behind ${tokenText(t)}`} onPress={() => onCursor(i + 1)} />
+        </View>
+      ))}
+      {tokens.length === 0 ? (
+        <Text style={[styles.muted, { flex: 1 }]}>Tap tags, BPM and AND / OR / NOT below. Empty: all songs.</Text>
+      ) : null}
+    </Pressable>
   );
 }
 
@@ -102,6 +164,8 @@ export interface EntryFit {
 /** How many songs of the entry's playlist pass its filter. Looks up missing tempos when needed. */
 export function useEntryFit(entry: RulesetEntry, enabled = true) {
   const data = useData();
+  // Counted again after a visit to the playlist screen, where tags and tempos are set.
+  const focused = useIsFocused();
   const [fit, setFit] = useState<EntryFit | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -116,6 +180,7 @@ export function useEntryFit(entry: RulesetEntry, enabled = true) {
     entry.onlyConfirmed,
   ]);
   useEffect(() => {
+    if (!focused) return;
     if (!enabled || !hasFilter(entry)) {
       setFit(null);
       return;
@@ -144,7 +209,7 @@ export function useEntryFit(entry: RulesetEntry, enabled = true) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, enabled, data.tagsOf]);
+  }, [key, enabled, focused, data.tagsOf]);
   return { fit, progress, error };
 }
 
@@ -376,25 +441,90 @@ export function FilterEditor({
   onClose: () => void;
 }) {
   const data = useData();
+  const focused = useIsFocused();
   const [e, setE] = useState<RulesetEntry | null>(entry);
   const [bpm, setBpm] = useState<{ index: number | null; start: { op: BpmOp; a?: number; b?: number } } | null>(null);
   const [tagAt, setTagAt] = useState<number | null>(null);
-  useEffect(() => setE(entry), [entry]);
-  if (!e) return null;
-  const expr = e.expr ?? [];
-  const isExpr = usesExpr(e);
+  /** Where the next part of the expression goes. */
+  const [cursor, setCursor] = useState(0);
+  const offered = useRef<number | null>(null);
+  useEffect(() => {
+    setE(entry);
+    setCursor(entry?.expr?.length ?? 0);
+    // Closed: what was edited here is gone or was handed over.
+    return () => dismissUndo(offered.current);
+  }, [entry]);
+  const expr = e?.expr ?? [];
+  const isExpr = !!e && usesExpr(e);
   const err = isExpr ? exprError(expr) : null;
-  const patch = (p: Partial<RulesetEntry>) => setE((x) => (x ? { ...x, ...p } : x));
-  const setExpr = (next: FilterToken[]) => patch({ expr: next });
-  const add = (t: FilterToken) => setExpr(addToken(expr, t));
-  const tap = (i: number) => {
-    const t = expr[i];
-    if (t.k === 'and' || t.k === 'or') setExpr(replaceToken(expr, i, { k: t.k === 'and' ? 'or' : 'and' }));
-    else if (t.k === 'tag') setTagAt(i);
-    else if (t.k === 'bpm') setBpm({ index: i, start: t });
-    else setExpr(removeToken(expr, i));
+  const guard = useLeaveGuard({
+    changed: !!entry && !!e && !sameFilter(entry, e),
+    name: 'this filter',
+    problem: err,
+    saveTitle: 'Keep changes and go back',
+    onSave: () => e && onDone(e),
+    onClose,
+  });
+  // While the playlist screen is open (Tag songs, Set missing tempos) the editor would cover it. What
+  // was changed here stays, and the editor is back when that screen closes.
+  if (!e || !focused) return null;
+  const patch = (p: Partial<RulesetEntry>) => {
+    // What was removed before this can't go back any more.
+    dismissUndo(offered.current);
+    setE((x) => (x ? { ...x, ...p } : x));
   };
-  const last = expr[expr.length - 1];
+  /** Takes something out of the filter, with undo. */
+  const remove = (label: string, p: Partial<RulesetEntry>, to = cursor, group?: string) => {
+    setE({ ...e, ...p });
+    setCursor(to);
+    offered.current = offerUndo(
+      label,
+      () => {
+        setE(e);
+        setCursor(cursor);
+      },
+      { group, plural: '# parts removed' },
+    );
+  };
+  const here: Edited = { tokens: expr, cursor: Math.min(cursor, expr.length) };
+  const edit = (next: Edited) => {
+    patch({ expr: next.tokens });
+    setCursor(next.cursor);
+  };
+  const add = (t: FilterToken) => edit(insertToken(here, t));
+  const removePart = (i: number) => {
+    const next = removeAt(here, i);
+    const k = expr[i].k;
+    remove(
+      k === '(' || k === ')' ? 'Brackets removed' : `“${tokenText(expr[i])}” removed`,
+      { expr: next.tokens },
+      next.cursor,
+    );
+  };
+  /** What the part at i can be changed to: the button below the expression, and a second tap on the part. */
+  const change = (i: number): { title: string; run: () => void } | null => {
+    const t = expr[i];
+    switch (t?.k) {
+      case 'and':
+      case 'or': {
+        const other = t.k === 'and' ? 'or' : 'and';
+        return {
+          title: `Change to ${other.toUpperCase()}`,
+          run: () => patch({ expr: replaceToken(expr, i, { k: other }) }),
+        };
+      }
+      case 'tag':
+        return { title: `Change “${t.tag}”`, run: () => setTagAt(i) };
+      case 'bpm':
+        return { title: 'Change BPM', run: () => setBpm({ index: i, start: t }) };
+      case '(':
+      case ')':
+        return { title: 'Remove this pair ( )', run: () => removePart(i) };
+      default:
+        return null;
+    }
+  };
+  const changeHere = change(here.cursor - 1);
   const opBtn = (t: FilterToken, text: string, enabled: boolean) => (
     <Button
       key={text}
@@ -405,13 +535,14 @@ export function FilterEditor({
       onPress={() => add(t)}
     />
   );
-  const [errHead, ...errRest] = (err ?? '').split('. ');
+  /** The first sentence is what is wrong, the rest what to do. */
+  const errEnd = err ? err.indexOf('. ') + 1 || err.length : 0;
   return (
-    <Modal visible animationType="slide" onRequestClose={onClose}>
+    <Modal visible animationType="slide" onRequestClose={guard.close}>
       <SafeAreaView style={styles.screen}>
         <ScrollView contentContainerStyle={[styles.content, { gap: 14 }]}>
           <View style={styles.row}>
-            <Button kind="ghost" small title={`‹ ${backTitle}`} onPress={onClose} />
+            <Button kind="ghost" small title={`‹ ${backTitle}`} onPress={guard.close} />
             <View style={{ flex: 1 }} />
             <Button small title="Done" disabled={!!err} onPress={() => onDone(e)} />
           </View>
@@ -427,38 +558,44 @@ export function FilterEditor({
               kind={isExpr ? 'primary' : 'ghost'}
               title="Expression"
               style={{ flex: 1 }}
-              onPress={() => patch({ filterMode: 'expr', expr: e.expr && e.expr.length ? e.expr : simpleToExpr(e) })}
+              onPress={() => {
+                const next = expr.length ? expr : simpleToExpr(e);
+                patch({ filterMode: 'expr', expr: next });
+                if (!isExpr) setCursor(next.length);
+              }}
             />
           </View>
 
           {!isExpr ? (
             <View style={{ gap: 12 }}>
-              <TagFilter entry={e} onChange={patch} />
-              <BpmRange entry={e} onChange={patch} />
+              <TagFilter entry={e} onChange={patch} onRemove={(p) => remove('Song tags removed', p)} />
+              <BpmRange entry={e} onChange={patch} onRemove={(p) => remove('BPM range removed', p)} />
             </View>
           ) : (
             <View style={{ gap: 14 }}>
-              <View
-                style={{
-                  borderWidth: 2,
-                  borderColor: err ? colors.danger : colors.accent,
-                  borderRadius: 16,
-                  padding: 12,
-                  minHeight: 100,
-                  backgroundColor: colors.card,
-                }}
-              >
-                <ExprTokens tokens={expr} onPress={tap}>
-                  <View style={{ width: 2, height: 24, backgroundColor: colors.accent }} />
-                  {expr.length === 0 ? (
-                    <Text style={styles.muted}>Tap tags, BPM and AND / OR / NOT below. Empty: all songs.</Text>
-                  ) : null}
-                </ExprTokens>
+              <ExprBox {...here} error={!!err} onCursor={setCursor} onEdit={(i) => change(i)?.run()} />
+              <View style={[styles.row, { gap: 8 }]}>
+                <Button
+                  kind="secondary"
+                  title="◀"
+                  label="Cursor left"
+                  disabled={here.cursor === 0}
+                  onPress={() => setCursor(here.cursor - 1)}
+                />
+                <Button
+                  kind="secondary"
+                  title="▶"
+                  label="Cursor right"
+                  disabled={here.cursor === expr.length}
+                  onPress={() => setCursor(here.cursor + 1)}
+                />
+                <View style={{ flex: 1 }} />
+                {changeHere ? <Button kind="ghost" title={changeHere.title} onPress={changeHere.run} /> : null}
               </View>
               {err ? (
                 <Text style={styles.text}>
-                  <Text style={{ fontWeight: '700' }}>{errHead}.</Text>
-                  {errRest.length ? <Text style={{ color: colors.danger }}> {errRest.join('. ')}</Text> : null}
+                  <Text style={{ fontWeight: '700' }}>{err.slice(0, errEnd)}</Text>
+                  <Text style={{ color: colors.danger }}>{err.slice(errEnd)}</Text>
                 </Text>
               ) : (
                 <FitLine entry={e} />
@@ -476,17 +613,21 @@ export function FilterEditor({
 
               <Text style={label}>COMBINE</Text>
               <View style={[styles.row, { gap: 8 }]}>
-                {opBtn({ k: 'and' }, 'AND', canJoin(expr))}
-                {opBtn({ k: 'or' }, 'OR', canJoin(expr))}
+                {opBtn({ k: 'and' }, 'AND', canJoin(expr, here.cursor))}
+                {opBtn({ k: 'or' }, 'OR', canJoin(expr, here.cursor))}
                 {opBtn({ k: 'not' }, 'NOT', true)}
                 {opBtn({ k: '(' }, '(', true)}
-                {opBtn({ k: ')' }, ')', canClose(expr))}
+                {opBtn({ k: ')' }, ')', canClose(expr, here.cursor))}
                 <Button
                   kind="secondary"
                   title="⌫"
-                  disabled={!last}
+                  disabled={here.cursor === 0}
                   style={{ flex: 1, paddingHorizontal: 0 }}
-                  onPress={() => setExpr(expr.slice(0, -1))}
+                  onPress={() => {
+                    const next = backspace(here);
+                    const text = tokenText(expr[here.cursor - 1]);
+                    remove(`“${text}” removed`, { expr: next.tokens }, next.cursor, 'filter ⌫');
+                  }}
                 />
               </View>
 
@@ -510,8 +651,9 @@ export function FilterEditor({
                 />
               ) : null}
               <Text style={styles.muted}>
-                AND is added for you between parts. Tap it to switch to OR. AND goes before OR unless you use brackets.
-                Tap any part to change or remove it. Songs with no known tempo never fit a filter that uses BPM.
+                New parts go where the cursor is. Tap a part or a gap to put it there, or use ◀ ▶. Tap a part again to
+                change it. AND is added for you between parts, and goes before OR unless you use brackets. Songs with no
+                known tempo never fit a filter that uses BPM.
               </Text>
             </View>
           )}
@@ -535,17 +677,20 @@ export function FilterEditor({
             />
           ) : null}
         </ScrollView>
+        <UndoBar />
+        {guard.question}
 
         <BpmSheet
           start={bpm?.start ?? null}
           editing={bpm?.index != null}
           onClose={() => setBpm(null)}
           onRemove={() => {
-            if (bpm?.index != null) setExpr(removeToken(expr, bpm.index));
+            if (bpm?.index != null) removePart(bpm.index);
             setBpm(null);
           }}
           onDone={(t) => {
-            setExpr(bpm?.index != null ? replaceToken(expr, bpm.index, t) : addToken(expr, t));
+            if (bpm?.index != null) patch({ expr: replaceToken(expr, bpm.index, t) });
+            else add(t);
             setBpm(null);
           }}
         />
@@ -561,7 +706,7 @@ export function FilterEditor({
                     color={tagColor(t)}
                     selected={(expr[tagAt] as { tag: string }).tag === t}
                     onPress={() => {
-                      setExpr(replaceToken(expr, tagAt, { k: 'tag', tag: t }));
+                      patch({ expr: replaceToken(expr, tagAt, { k: 'tag', tag: t }) });
                       setTagAt(null);
                     }}
                   />
@@ -571,7 +716,7 @@ export function FilterEditor({
                 kind="secondary"
                 title="Remove"
                 onPress={() => {
-                  setExpr(removeToken(expr, tagAt));
+                  removePart(tagAt);
                   setTagAt(null);
                 }}
               />
@@ -590,13 +735,17 @@ export function FilterEditor({
 export function TagFilter({
   entry,
   onChange,
+  onRemove,
 }: {
   entry: RulesetEntry;
   onChange: (patch: Partial<RulesetEntry>) => void;
+  /** All tags taken out at once. */
+  onRemove: (patch: Partial<RulesetEntry>) => void;
 }) {
   const data = useData();
   const active = hasTagFilter(entry);
-  const [open, setOpen] = useState(active);
+  const [opened, setOpen] = useState(active);
+  const open = opened || active;
   const [pool, setPool] = useState<Track[] | null>(null);
   useEffect(() => {
     if (!open) return;
@@ -639,7 +788,7 @@ export function TagFilter({
           kind="ghost"
           title="Remove"
           onPress={() => {
-            onChange({ tags: undefined, tagMode: undefined });
+            if (active) onRemove({ tags: undefined, tagMode: undefined });
             setOpen(false);
           }}
         />
@@ -697,12 +846,16 @@ export function TagFilter({
 export function BpmRange({
   entry,
   onChange,
+  onRemove,
 }: {
   entry: RulesetEntry;
   onChange: (patch: Partial<RulesetEntry>) => void;
+  /** The whole range taken out. */
+  onRemove: (patch: Partial<RulesetEntry>) => void;
 }) {
   const active = hasBpmRange(entry);
-  const [open, setOpen] = useState(active);
+  const [opened, setOpen] = useState(active);
+  const open = opened || active;
   // This part only counts its own tempo range; the tags of the entry are counted under "Song tags".
   const range: RulesetEntry = { ...entry, filterMode: undefined, expr: undefined, tags: undefined, tagMode: undefined };
   const { fit, progress, error } = useEntryFit(range, open && active);
@@ -750,7 +903,7 @@ export function BpmRange({
           kind="ghost"
           title="Remove"
           onPress={() => {
-            onChange({ bpmMin: null, bpmMax: null, onlyConfirmed: false });
+            if (active) onRemove({ bpmMin: null, bpmMax: null, onlyConfirmed: false });
             setOpen(false);
           }}
         />

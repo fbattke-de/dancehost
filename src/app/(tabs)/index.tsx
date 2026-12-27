@@ -4,6 +4,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { RenameSheet } from '../../components/RenameSheet';
 import { Sheet, SheetAction } from '../../components/Sheet';
 import { Button, colors, confirm, Field, Loading, styles } from '../../components/ui';
+import { UndoBar } from '../../components/UndoBar';
 import { SourceChips, sourceGroups } from '../../components/SourcePicker';
 import { targetName } from '../../lib/rules';
 import * as P from '../../engine/party';
@@ -236,6 +237,9 @@ export default function PartiesScreen() {
       >
         <Text style={{ color: colors.accentText, fontSize: 30, fontWeight: '700', marginTop: -2 }}>+</Text>
       </Pressable>
+
+      {/* Above the + button. */}
+      <UndoBar bottom={78} />
 
       {/* Long-press menu of a party or plan */}
       <Sheet visible={!!menu} onClose={() => setMenu(null)}>

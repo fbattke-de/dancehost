@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as P from '../src/engine/party';
+import { runUndo } from '../src/state/undo';
 import { device, song, SONG, startApp, use, wait } from './sim';
 
 const S = 1000;
@@ -521,8 +522,46 @@ test('undo puts the list back', async () => {
   const before = app.upcoming();
   await app.do(() => app.party.regenerateFrom(app.party.party.auto[0].key));
   assert.notDeepEqual(app.upcoming(), before);
-  await app.do(app.party.undo);
+  await app.do(runUndo);
   assert.deepEqual(app.upcoming(), before);
+});
+
+test('a deleted party can be put back, and plays on', async () => {
+  const app = await startApp();
+  await app.create('Old');
+  await app.create('Party');
+  const id = app.party.party.id;
+  await app.do(app.party.play);
+  await wait(5 * S);
+  const list = app.upcoming();
+  await app.do(() => app.party.deleteParty(id));
+  assert.notEqual(app.party.party.id, id);
+  await wait(2 * S);
+  await app.do(runUndo);
+  assert.equal(app.party.party.id, id);
+  assert.deepEqual(
+    app.party.parties.map((p) => p.name),
+    ['Party', 'Old'],
+  );
+  assert.deepEqual(app.upcoming(), list);
+  await wait(SONG);
+  assert.equal(app.spotify.now, list[0], 'the party goes on with its next song');
+  assert.equal(app.current(), list[0]);
+});
+
+test('undo of a deleted party leaves one opened meanwhile open', async () => {
+  const app = await startApp();
+  await app.create('One');
+  await app.create('Two');
+  const [two, one] = app.party.parties.map((p) => p.id);
+  await app.do(() => app.party.deleteParty(two));
+  await app.do(() => app.party.openParty(one));
+  await app.do(runUndo);
+  assert.equal(app.party.party.id, one);
+  assert.equal(app.party.parties.length, 2);
+  await app.do(() => app.party.renameParty(two, 'New name'));
+  await app.do(runUndo);
+  assert.deepEqual(app.party.parties.map((p) => p.name).sort(), ['One', 'Two']);
 });
 
 test('changing the mix picks new auto songs', async () => {

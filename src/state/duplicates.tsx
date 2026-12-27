@@ -13,6 +13,8 @@ import { SpotifyError, type PlaylistInfo } from '../lib/spotify';
 import { KEYS } from '../lib/storage';
 import { useAuth } from './auth';
 import { useData, usePersisted } from './data';
+import { restoreKeys } from '../engine/restore';
+import { dismissUndo, offerUndo } from './undo';
 
 /** What the last check found, for the Playlists tab (also after a restart). */
 interface Summary {
@@ -120,23 +122,46 @@ export function DuplicatesProvider({ children }: { children: React.ReactNode }) 
   }, [found, userId, setSummary]);
 
   const answer = useCallback(
-    (a: Version[], b: Version[], is: 'same' | 'different') => setAnswers((prev) => withAnswer(prev, a, b, is)),
+    (a: Version[], b: Version[], is: 'same' | 'different') => {
+      let before: Answers = {};
+      let after: Answers = {};
+      setAnswers((prev) => {
+        before = prev;
+        return (after = withAnswer(prev, a, b, is));
+      });
+      offerUndo(`“${a[0].track.name}”: ${is === 'same' ? 'same song' : 'different songs'}`, () =>
+        setAnswers((now) => restoreKeys(now, before, after)),
+      );
+    },
     [setAnswers],
   );
 
   const remove = async (playlistId: string, versions: Version[], keep?: Version) => {
     const ids = versions.map((v) => v.track.id);
-    await client.removeCopies(playlistId, ids, keep?.track.id);
+    // An older removal is not offered any more while this one runs.
+    dismissUndo();
+    const removed = await client.removeCopies(playlistId, ids, keep?.track.id);
+    const undos: (() => void)[] = [];
     if (keep) {
       const had = data.tagsOf(keep.track);
       const tags = new Set(versions.flatMap((v) => data.tagsOf(v.track)).filter((t) => !had.includes(t)));
       for (const t of tags) data.setSongTag([keep.track], t, true);
-      await takeOverBpm(ids, keep.track.id);
+      undos.push(await takeOverBpm(ids, keep.track.id), () => {
+        for (const t of tags) data.setSongTag([keep.track], t, false);
+      });
     }
     const inPlaylist = (v: Version) => v.playlistIds.filter((id) => id === playlistId).length;
     const count = versions.reduce((n, v) => n + inPlaylist(v), 0) + (keep ? inPlaylist(keep) - 1 : 0);
     data.songsRemoved(playlistId, count);
+    const inScan = scan?.lists.find((l) => l.id === playlistId);
     setScan((s) => s && { ...s, lists: withoutCopies(s.lists, playlistId, ids, keep?.track.id) });
+    offerUndo(`Removed from “${data.playlistName(playlistId)}”`, async () => {
+      // Nothing else goes back if Spotify doesn't take the songs.
+      await client.restoreCopies(removed);
+      for (const undo of undos) undo();
+      data.songsRemoved(playlistId, -count);
+      setScan((s) => s && { ...s, lists: s.lists.map((l) => (l.id === playlistId && inScan ? inScan : l)) });
+    });
   };
 
   const value: DuplicatesValue = {

@@ -5,6 +5,7 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { MixStrip, mixColors, targetColors } from '../../components/Blend';
 import { Sheet, SheetAction } from '../../components/Sheet';
+import { UndoBar } from '../../components/UndoBar';
 import { Button, colors, confirm, Field, styles } from '../../components/ui';
 import { filterText, patternFor, validateRuleset } from '../../engine/generator';
 import { newKey } from '../../engine/party';
@@ -245,6 +246,9 @@ export default function RulesScreen() {
       >
         <Text style={{ color: colors.accentText, fontSize: 30, fontWeight: '700', marginTop: -2 }}>+</Text>
       </Pressable>
+
+      {/* Above the + button. */}
+      <UndoBar bottom={78} />
 
       <Sheet visible={!!menu} onClose={closeMenu}>
         {menu ? (

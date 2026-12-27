@@ -1,7 +1,11 @@
 import React from 'react';
-import { Modal, Pressable, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, styles } from './ui';
+import { UndoBar } from './UndoBar';
+
+/** For the browser only: phones don't know this value. */
+const noFrame = (Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) as object;
 
 /** Bottom sheet with a list of actions. */
 export function Sheet({
@@ -16,7 +20,12 @@ export function Sheet({
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={{ flex: 1, backgroundColor: 'rgba(8,6,12,.6)' }} onPress={onClose} />
+      {/* The browser puts the focus here when the sheet opens: without its white frame. */}
+      <Pressable style={{ flex: 1, backgroundColor: 'rgba(8,6,12,.6)', ...noFrame }} onPress={onClose} />
+      {/* A sheet covers the bar of its screen. */}
+      <View style={{ height: 0, zIndex: 5 }}>
+        <UndoBar />
+      </View>
       <View
         style={{
           backgroundColor: colors.card,

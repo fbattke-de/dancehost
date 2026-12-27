@@ -23,13 +23,19 @@ export function Button({
   disabled,
   small,
   style,
+  label,
+  color,
 }: {
   title: string;
+  /** Read out instead of a title that is only a sign. */
+  label?: string;
   onPress: () => void;
   kind?: 'primary' | 'secondary' | 'danger' | 'ghost';
   disabled?: boolean;
   small?: boolean;
   style?: StyleProp<ViewStyle>;
+  /** Another text colour. */
+  color?: string;
 }) {
   const bg =
     kind === 'primary'
@@ -39,10 +45,11 @@ export function Button({
         : kind === 'secondary'
           ? colors.cardAlt
           : 'transparent';
-  const fg = kind === 'primary' ? colors.accentText : kind === 'danger' ? '#fff' : colors.text;
+  const fg = color ?? (kind === 'primary' ? colors.accentText : kind === 'danger' ? '#fff' : colors.text);
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       onPress={onPress}
       disabled={disabled}
       style={({ pressed }) => [
@@ -157,9 +164,12 @@ export function confirm(title: string, message: string, ok = 'OK'): Promise<bool
   );
 }
 
-export function notify(title: string, message: string) {
-  if (Platform.OS === 'web') window.alert(`${title}\n\n${message}`);
-  else Alert.alert(title, message);
+/** Shows a message; done once the user closed it. */
+export function notify(title: string, message: string): Promise<void> {
+  if (Platform.OS === 'web') return Promise.resolve(window.alert(`${title}\n\n${message}`));
+  return new Promise((resolve) =>
+    Alert.alert(title, message, [{ text: 'OK', onPress: () => resolve() }], { onDismiss: () => resolve() }),
+  );
 }
 
 export const styles = StyleSheet.create({

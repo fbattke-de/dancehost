@@ -7,7 +7,9 @@ import { renameTag, tagsOf as tagsOfSong, withTag, type SongTags } from '../engi
 import type { Blend, Ruleset, Structure, Track } from '../engine/types';
 import { isSpotifyMade, SpotifyError, type PlaylistInfo } from '../lib/spotify';
 import { KEYS, readJSON, setJSON } from '../lib/storage';
+import { restoreItems, restoreKeys, restoreSongTags, restoreWords } from '../engine/restore';
 import { useAuth } from './auth';
+import { offerUndo } from './undo';
 
 export interface Settings {
   backupPlaylistId: string | null;
@@ -79,7 +81,7 @@ export interface DataValue {
   songTags: SongTags;
   /** The tags of a song, in the order of the tag list. */
   tagsOf: (track: Track) => string[];
-  /** Adds (on) or removes a tag on songs (adds the tag to the tag list if new). */
+  /** Adds (on) or removes a tag on songs (adds the tag to the tag list if new). Several songs: with undo. */
   setSongTag: (tracks: Track[], tag: string, on: boolean) => void;
   /** All tags, in the user's order. */
   tagCatalog: string[];
@@ -94,6 +96,7 @@ export interface DataValue {
   /** Renames a tag everywhere (list, songs, mix filters). */
   renameTagInCatalog: (from: string, to: string) => void;
 
+  // Deleting or changing any of these, also the tags above, shows the undo bar.
   rulesets: Ruleset[];
   saveRuleset: (r: Ruleset) => void;
   deleteRuleset: (id: string) => void;
@@ -109,8 +112,8 @@ export interface DataValue {
 
   /** Settings, rulesets, structures, blends and song tags, for an export file. */
   exportBackup: () => Backup;
-  /** Replaces settings, rulesets, structures, blends and song tags with those from an export file. */
-  importBackup: (b: Backup) => void;
+  /** Replaces settings, rulesets, structures, blends and song tags with those from an export file. Returns its undo. */
+  importBackup: (b: Backup) => () => void;
 
   /** Songs of a playlist, loaded once per app session (again after clearPools or a refresh of the playlists). */
   getPool: (playlistId: string) => Promise<Track[]>;
@@ -179,6 +182,31 @@ export function usePersisted<T>(
   );
   return [value, update];
 }
+
+type Update<T> = (updater: (prev: T) => T) => void;
+
+/** Changes a stored value; returns how to take just this change back (see engine/restore). */
+function changeWithUndo<T>(update: Update<T>, change: (prev: T) => T, restore: (now: T, before: T, after: T) => T) {
+  let done: { before: T; after: T } | null = null;
+  update((prev) => {
+    done = { before: prev, after: change(prev) };
+    return done.after;
+  });
+  return () => update((now) => (done ? restore(now, done.before, done.after) : now));
+}
+const removeItem = <T extends { id: string }>(update: Update<T[]>, id: string) =>
+  changeWithUndo(update, (prev) => prev.filter((x) => x.id !== id), restoreItems);
+/** Saves a new item, or a new version of one: that can be taken back. */
+function saveItem<T extends { id: string; name: string }>(word: string, list: T[], update: Update<T[]>, item: T) {
+  const old = list.find((x) => x.id === item.id);
+  if (!old) return update((prev) => [...prev, item]);
+  if (JSON.stringify(old) === JSON.stringify(item)) return;
+  const undo = changeWithUndo(update, (prev) => prev.map((x) => (x.id === item.id ? item : x)), restoreItems);
+  offerUndo(old.name === item.name ? `${word} “${item.name}” changed` : `${word} renamed to “${item.name}”`, undo);
+}
+const restoreSettings = (now: Settings, before: Settings, after: Settings) =>
+  restoreKeys<unknown>({ ...now }, { ...before }, { ...after }) as unknown as Settings;
+const all = (undos: (() => void)[]) => () => undos.forEach((undo) => undo());
 
 export function DataProvider({ children }: { children: React.ReactNode }) {
   const { client, loggedIn, user } = useAuth();
@@ -278,6 +306,18 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     [client],
   );
 
+  /** Renames a tag everywhere, or with null deletes it. Returns its undo. */
+  const changeTag = (from: string, to: string | null) =>
+    all([
+      changeWithUndo(
+        setTagCatalog,
+        (prev) => [...new Set(prev.flatMap((t) => (t !== from ? [t] : to ? [to] : [])))],
+        restoreWords,
+      ),
+      changeWithUndo(setSongTags, (prev) => renameTag(prev, from, to), restoreSongTags),
+      changeWithUndo(setRulesets, (prev) => renameInMixes(prev, from, to), restoreItems),
+    ]);
+
   const value: DataValue = {
     loaded: loadCount >= 7,
     playlists,
@@ -301,7 +341,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     tagsOf: (track) => tagsOfSong(songTags, track, tagCatalog),
     setSongTag: (tracks, tag, on) => {
       if (on) setTagCatalog((prev) => (prev.includes(tag) ? prev : [...prev, tag]));
-      setSongTags((prev) => withTag(prev, tracks, tag, on));
+      const undo = changeWithUndo(setSongTags, (prev) => withTag(prev, tracks, tag, on), restoreSongTags);
+      // For one song, tapping the tag again does the same.
+      if (tracks.length > 1) offerUndo(`“${tag}” ${on ? 'added to' : 'removed from'} ${tracks.length} songs`, undo);
     },
     tagCatalog,
     lastAdded,
@@ -314,44 +356,52 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       return t;
     },
     removeTagFromCatalog: (tag) => {
-      setTagCatalog((prev) => prev.filter((t) => t !== tag));
-      setSongTags((prev) => renameTag(prev, tag, null));
-      setRulesets((prev) => renameInMixes(prev, tag, null));
+      offerUndo(`Tag “${tag}” deleted`, changeTag(tag, null));
     },
     renameTagInCatalog: (from, to) => {
       const t = to.trim().toLowerCase();
       if (!t || t === from) return;
-      setTagCatalog((prev) => [...new Set(prev.map((x) => (x === from ? t : x)))]);
-      setSongTags((prev) => renameTag(prev, from, t));
-      setRulesets((prev) => renameInMixes(prev, from, t));
+      const merged = tagCatalog.includes(t);
+      offerUndo(`Tag “${from}” ${merged ? 'merged into' : 'renamed to'} “${t}”`, changeTag(from, t));
     },
 
     rulesets,
-    saveRuleset: (r) =>
-      setRulesets((prev) =>
-        prev.some((x) => x.id === r.id) ? prev.map((x) => (x.id === r.id ? r : x)) : [...prev, r],
+    saveRuleset: (r) => saveItem('Mix', rulesets, setRulesets, r),
+    deleteRuleset: (id) =>
+      offerUndo(
+        `Mix “${rulesets.find((r) => r.id === id)?.name}” deleted`,
+        all([
+          removeItem(setRulesets, id),
+          changeWithUndo(
+            setStructures,
+            (prev) => prev.map((s) => ({ ...s, steps: s.steps.filter((st) => st.rulesetId !== id) })),
+            restoreItems,
+          ),
+          changeWithUndo(setBlends, (prev) => dropTarget(prev, 'ruleset', id), restoreItems),
+        ]),
       ),
-    deleteRuleset: (id) => {
-      setRulesets((prev) => prev.filter((r) => r.id !== id));
-      setStructures((prev) => prev.map((s) => ({ ...s, steps: s.steps.filter((st) => st.rulesetId !== id) })));
-      setBlends((prev) => dropTarget(prev, 'ruleset', id));
-    },
     structures,
-    saveStructure: (s) =>
-      setStructures((prev) =>
-        prev.some((x) => x.id === s.id) ? prev.map((x) => (x.id === s.id ? s : x)) : [...prev, s],
+    saveStructure: (s) => saveItem('Structure', structures, setStructures, s),
+    deleteStructure: (id) =>
+      offerUndo(
+        `Structure “${structures.find((s) => s.id === id)?.name}” deleted`,
+        all([
+          removeItem(setStructures, id),
+          changeWithUndo(setBlends, (prev) => dropTarget(prev, 'structure', id), restoreItems),
+        ]),
       ),
-    deleteStructure: (id) => {
-      setStructures((prev) => prev.filter((s) => s.id !== id));
-      setBlends((prev) => dropTarget(prev, 'structure', id));
-    },
     blends,
-    saveBlend: (b) =>
-      setBlends((prev) => (prev.some((x) => x.id === b.id) ? prev.map((x) => (x.id === b.id ? b : x)) : [...prev, b])),
-    deleteBlend: (id) => setBlends((prev) => prev.filter((b) => b.id !== id)),
+    saveBlend: (b) => saveItem('Blend', blends, setBlends, b),
+    deleteBlend: (id) =>
+      offerUndo(`Blend “${blends.find((b) => b.id === id)?.name}” deleted`, removeItem(setBlends, id)),
 
     settings,
-    updateSettings: (patch) => setSettings((prev) => ({ ...prev, ...patch })),
+    updateSettings: (patch) => {
+      const undo = changeWithUndo(setSettings, (prev) => ({ ...prev, ...patch }), restoreSettings);
+      if (settings.backupPlaylistId && patch.backupPlaylistId !== undefined)
+        if (patch.backupPlaylistId !== settings.backupPlaylistId)
+          offerUndo(`Backup playlist ${patch.backupPlaylistId ? 'changed' : 'removed'}`, undo);
+    },
 
     exportBackup: () => ({
       app: 'spotifyparty',
@@ -367,13 +417,17 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       clientId: isCustomClientId() ? clientId() : null,
     }),
     importBackup: (b) => {
-      setSettings(() => ({ ...DEFAULT_SETTINGS, ...(b.settings as Partial<Settings>) }));
-      setRulesets(() => b.rulesets);
-      setStructures(() => b.structures);
-      setBlends(() => b.blends ?? []);
+      const imported = { ...DEFAULT_SETTINGS, ...(b.settings as Partial<Settings>) };
+      const undos = [
+        changeWithUndo(setSettings, () => imported, restoreSettings),
+        changeWithUndo(setRulesets, () => b.rulesets, restoreItems),
+        changeWithUndo(setStructures, () => b.structures, restoreItems),
+        changeWithUndo(setBlends, () => b.blends ?? [], restoreItems),
+        changeWithUndo(setTagCatalog, () => (b.tagCatalog.length ? b.tagCatalog : DEFAULT_TAGS), restoreWords),
+      ];
       // Files from before song tags (0.8 and older) keep the song tags on this device.
-      if (b.songTags) setSongTags(() => b.songTags!);
-      setTagCatalog(() => (b.tagCatalog.length ? b.tagCatalog : DEFAULT_TAGS));
+      if (b.songTags) undos.push(changeWithUndo(setSongTags, () => b.songTags!, restoreSongTags));
+      return all(undos);
     },
 
     getPool,

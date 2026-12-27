@@ -101,6 +101,37 @@ export class PlaylistIncomplete extends Error {
   }
 }
 
+/** Songs taken out of a playlist: its rows before (song ids), and which of them were removed. */
+export interface RemovedCopies {
+  playlistId: string;
+  ids: (string | undefined)[];
+  removed: number[];
+}
+
+const itemsPath = (playlistId: string) => `/playlists/${encodeURIComponent(playlistId)}/items`;
+const uri = (id: string) => `spotify:track:${id}`;
+
+/** The removed rows that are not in the playlist now, in order. */
+function missingRows(before: (string | undefined)[], removed: number[], now: (string | undefined)[]): number[] {
+  const count = (list: (string | undefined)[], id: string | undefined) => list.filter((x) => x === id).length;
+  return removed.filter((i) => {
+    // Of several rows with one song, the first ones are taken as already back.
+    const later = removed.filter((j) => j >= i && before[j] === before[i]).length;
+    return later <= count(before, before[i]) - count(now, before[i]);
+  });
+}
+
+/** Where row i of the playlist before goes in it now. */
+function placeOf(before: (string | undefined)[], i: number, now: (string | undefined)[]): number {
+  // The usual case: up to here nothing changed.
+  if (now.length >= i && before.slice(0, i).every((id, j) => id === now[j])) return i;
+  for (let j = i - 1; j >= 0; j--) {
+    const at = before[j] ? now.lastIndexOf(before[j]) : -1;
+    if (at >= 0) return at + 1;
+  }
+  return 0;
+}
+
 export class SpotifyClient {
   /** Until when Spotify wants no requests (ms), for playback control and for everything else. */
   private waitUntil = { player: 0, other: 0 };
@@ -231,26 +262,18 @@ export class SpotifyClient {
 
   /**
    * Takes songs out of a playlist. keepId: the copy that stays (once); without it in the playlist
-   * nothing is removed. Songs are given by the id they have in the playlist.
+   * nothing is removed. Songs are given by the id they have in the playlist. Returns what
+   * restoreCopies needs to put them back.
    */
-  async removeCopies(playlistId: string, removeIds: string[], keepId?: string): Promise<void> {
-    const path = `/playlists/${encodeURIComponent(playlistId)}/items`;
-    const uri = (id: string) => `spotify:track:${id}`;
+  async removeCopies(playlistId: string, removeIds: string[], keepId?: string): Promise<RemovedCopies> {
+    const path = itemsPath(playlistId);
     // Read now: the playlist may have changed since the check. Every row counts for the position.
-    const read = async () => {
-      const ids: (string | undefined)[] = [];
-      let next: string | null = `${path}?limit=50`;
-      while (next) {
-        const page: Json = await this.request(next);
-        for (const el of page.items ?? []) {
-          const t = el?.item ?? el?.track;
-          ids.push(t?.linked_from?.id ?? t?.id);
-        }
-        next = page.next;
-      }
-      return ids;
-    };
+    const read = () => this.playlistIds(playlistId);
     const ids = await read();
+    const removed = ids.flatMap((id, i) =>
+      id && (id === keepId ? i !== ids.indexOf(keepId) : removeIds.includes(id)) ? [i] : [],
+    );
+    const undo = { playlistId, ids, removed };
     const first = keepId ? ids.indexOf(keepId) : -1;
     if (keepId && first < 0) throw new SpotifyError('This playlist has changed. Check again first.', 0, 'CHANGED');
     const others = removeIds.filter((id) => id !== keepId && ids.includes(id));
@@ -262,22 +285,67 @@ export class SpotifyClient {
         method: 'DELETE',
         body: JSON.stringify({ items: remove.slice(i, i + 100).map((id) => ({ uri: uri(id) })) }),
       });
-    if (!doubled) return;
+    if (!doubled) return undo;
     const position = ids.slice(0, first).filter((id) => !id || !remove.includes(id)).length;
     for (let attempt = 1; ; attempt++) {
       try {
         await this.request(path, { method: 'POST', body: JSON.stringify({ uris: [uri(keepId)], position }) });
-        return;
+        return undo;
       } catch (e) {
         // It may have arrived without an answer: look before trying again.
         const there = await read().then(
           (now) => now.includes(keepId),
           () => false,
         );
-        if (there) return;
+        if (there) return undo;
         if (attempt >= 3)
           throw new SpotifyError(
             `Both copies were removed, but the song could not be put back. Add it to the playlist again in Spotify. (${e instanceof Error ? e.message : String(e)})`,
+            0,
+            'NOT_RESTORED',
+          );
+        await sleep(1000 * attempt);
+      }
+    }
+  }
+
+  /** The ids of all rows of a playlist, as they are in it (undefined: not a song Spotify knows). */
+  private async playlistIds(playlistId: string): Promise<(string | undefined)[]> {
+    const ids: (string | undefined)[] = [];
+    let next: string | null = `${itemsPath(playlistId)}?limit=50`;
+    while (next) {
+      const page: Json = await this.request(next);
+      for (const el of page.items ?? []) {
+        const t = el?.item ?? el?.track;
+        ids.push(t?.linked_from?.id ?? t?.id);
+      }
+      next = page.next;
+    }
+    return ids;
+  }
+
+  /**
+   * Puts songs that removeCopies took out back in their places. If the playlist was changed since,
+   * each goes behind the song it followed. Spotify counts them as added now.
+   */
+  async restoreCopies({ playlistId, ids, removed }: RemovedCopies): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        // Read each time: an attempt without an answer may have arrived.
+        const now = await this.playlistIds(playlistId);
+        for (const i of missingRows(ids, removed, now)) {
+          const position = placeOf(ids, i, now);
+          await this.request(itemsPath(playlistId), {
+            method: 'POST',
+            body: JSON.stringify({ uris: [uri(ids[i]!)], position }),
+          });
+          now.splice(position, 0, ids[i]);
+        }
+        return;
+      } catch (e) {
+        if (attempt >= 3)
+          throw new SpotifyError(
+            `Not every song could be put back. Look at the playlist in Spotify. (${e instanceof Error ? e.message : String(e)})`,
             0,
             'NOT_RESTORED',
           );

@@ -1,14 +1,15 @@
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { useParty } from '../state/party';
-import { colors } from './ui';
+import { dismissUndo, runUndo, useUndoInfo } from '../state/undo';
+import { colors, notify } from './ui';
 
 /**
- * "Song removed · Undo": shown for a few seconds after each change to the party's song list.
+ * "Song removed · Undo": shown for a few seconds after a change that can be taken back. Every screen
+ * and sheet has one, and all show the same change, so it is there wherever the user lands.
  * Floats `bottom` px above the bottom of its parent (put it in a zero-height View to sit above what follows).
  */
 export function UndoBar({ bottom = 0 }: { bottom?: number }) {
-  const { undoInfo, undo, dismissUndo } = useParty();
+  const undoInfo = useUndoInfo();
   if (!undoInfo) return null;
   return (
     <View
@@ -31,12 +32,12 @@ export function UndoBar({ bottom = 0 }: { bottom?: number }) {
           elevation: 8,
         }}
       >
-        <Pressable style={{ flex: 1, paddingVertical: 14 }} onPress={dismissUndo} accessibilityLabel="Close">
+        <Pressable style={{ flex: 1, paddingVertical: 14 }} onPress={() => dismissUndo()} accessibilityLabel="Close">
           <Text style={{ color: colors.bg, fontSize: 15 }}>{undoInfo.label}</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          onPress={undo}
+          onPress={() => runUndo().catch((e) => notify('Could not undo', e instanceof Error ? e.message : String(e)))}
           style={({ pressed }) => ({ paddingVertical: 14, paddingHorizontal: 18, opacity: pressed ? 0.6 : 1 })}
         >
           <Text style={{ color: colors.undoAction, fontWeight: '800', fontSize: 15, letterSpacing: 0.5 }}>UNDO</Text>

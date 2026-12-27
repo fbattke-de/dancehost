@@ -1,13 +1,17 @@
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { BlendChart, BlendLegend, MixStrip, mixColors, targetColors } from '../../components/Blend';
 import { Sheet } from '../../components/Sheet';
 import { Button, colors, confirm, Field, IconButton, styles } from '../../components/ui';
+import { useLeaveGuard } from '../../components/LeaveGuard';
+import { whenLoaded } from '../../components/whenLoaded';
+import { UndoBar } from '../../components/UndoBar';
 import { blendLengthMs, blendSlot, sameTarget, sortedKeys, type GeneratorContext } from '../../engine/generator';
 import type { Blend, BlendKey, BlendTarget } from '../../engine/types';
 import { blendSummary, byName, formatHm, structureSummary, targetName, targetPattern } from '../../lib/rules';
 import { useData } from '../../state/data';
+import { useDraft } from '../../state/undo';
 
 const STEP = 15 * 60_000;
 const HOUR = 60 * 60_000;
@@ -22,7 +26,7 @@ function seeded(seed = 11) {
   };
 }
 
-export default function BlendEditor() {
+function BlendEditor() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const data = useData();
   const existing = data.blends.find((b) => b.id === id);
@@ -32,7 +36,7 @@ export default function BlendEditor() {
     const r = byName(data.rulesets)[0];
     return r ? { kind: 'ruleset', id: r.id } : null;
   };
-  const [draft, setDraft] = useState<Blend>(() => {
+  const { draft, changed, change, changeWithUndo, rename } = useDraft<Blend>(() => {
     if (existing) return existing;
     const t = firstTarget();
     return { id: id!, name: 'New blend', keys: t ? [{ atMs: 0, target: t }] : [] };
@@ -49,7 +53,12 @@ export default function BlendEditor() {
     t.kind === 'ruleset' ? data.rulesets.some((r) => r.id === t.id) : data.structures.some((s) => s.id === t.id);
   const keys = sortedKeys(draft);
   const lastMs = keys.length ? keys[keys.length - 1].atMs : 0;
-  const valid = !!draft.name.trim() && draft.keys.length > 0 && draft.keys.every((k) => exists(k.target));
+  /** Why it can't be saved yet. */
+  const problem = !draft.name.trim()
+    ? 'It needs a name.'
+    : !draft.keys.length || !draft.keys.every((k) => exists(k.target))
+      ? 'Every keyframe needs a structure or mix.'
+      : null;
 
   // Preview: the mixes of the songs over the blend, songs of 3½ minutes each.
   const preview = useMemo(() => {
@@ -67,7 +76,7 @@ export default function BlendEditor() {
     return { ids, span };
   }, [draft, data.structures]);
 
-  const setKeys = (next: BlendKey[]) => setDraft({ ...draft, keys: next });
+  const setKeys = (next: BlendKey[]) => change({ ...draft, keys: next });
   const indexOf = (k: BlendKey) => draft.keys.indexOf(k);
   const updateKey = (k: BlendKey, patch: Partial<BlendKey>) =>
     setKeys(draft.keys.map((x) => (x === k ? { ...x, ...patch } : x)));
@@ -153,152 +162,171 @@ export default function BlendEditor() {
 
   const prevAtAdd = [...keys].reverse().find((k) => k.atMs <= addAt) ?? keys[keys.length - 1];
 
+  const save = () => data.saveBlend({ ...draft, name: draft.name.trim() });
+  const guard = useLeaveGuard({
+    changed,
+    name: draft.name.trim() ? `“${draft.name.trim()}”` : 'this blend',
+    problem,
+    onSave: save,
+  });
+
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <Stack.Screen options={{ title: existing ? 'Edit blend' : 'New blend' }} />
-      <Field value={draft.name} onChangeText={(n) => setDraft({ ...draft, name: n })} placeholder="Blend name" />
+    <View style={styles.screen}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <Stack.Screen options={{ title: existing ? 'Edit blend' : 'New blend' }} />
+        <Field value={draft.name} onChangeText={rename} placeholder="Blend name" />
 
-      <View style={styles.card}>
-        <Text style={[styles.text, { fontWeight: '700' }]}>Which structure, when</Text>
-        <Text style={[styles.muted, { marginBottom: 8 }]}>{blendSummary(data, draft)}</Text>
-        <BlendChart blend={draft} />
-        <BlendLegend blend={draft} name={name} />
-      </View>
+        <View style={styles.card}>
+          <Text style={[styles.text, { fontWeight: '700' }]}>Which structure, when</Text>
+          <Text style={[styles.muted, { marginBottom: 8 }]}>{blendSummary(data, draft)}</Text>
+          <BlendChart blend={draft} />
+          <BlendLegend blend={draft} name={name} />
+        </View>
 
-      <Text style={styles.sectionTitle}>Keyframes</Text>
-      {keys.map((k, i) => (
-        <View key={indexOf(k)} style={[styles.card, { flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
-          <IconButton
-            label="−"
-            disabled={k.atMs <= 0}
-            onPress={() => updateKey(k, { atMs: Math.max(0, k.atMs - STEP) })}
-          />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={[styles.text, { fontWeight: '700', fontSize: 17 }]}>{formatHm(k.atMs)}</Text>
-            <Text style={styles.muted} numberOfLines={1}>
-              {describeKey(i)}
-            </Text>
+        <Text style={styles.sectionTitle}>Keyframes</Text>
+        {keys.map((k, i) => (
+          <View key={indexOf(k)} style={[styles.card, { flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
+            <IconButton
+              label="−"
+              disabled={k.atMs <= 0}
+              onPress={() => updateKey(k, { atMs: Math.max(0, k.atMs - STEP) })}
+            />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[styles.text, { fontWeight: '700', fontSize: 17 }]}>{formatHm(k.atMs)}</Text>
+              <Text style={styles.muted} numberOfLines={1}>
+                {describeKey(i)}
+              </Text>
+            </View>
+            <IconButton label="+" onPress={() => updateKey(k, { atMs: k.atMs + STEP })} />
+            <Pressable
+              onPress={() => setPicker(i)}
+              style={({ pressed }) => ({
+                paddingHorizontal: 12,
+                paddingVertical: 7,
+                borderRadius: 16,
+                backgroundColor: exists(k.target) ? colorOf(k.target) : colors.danger,
+                maxWidth: 130,
+                opacity: pressed ? 0.75 : 1,
+              })}
+            >
+              <Text numberOfLines={1} style={{ color: '#1A1220', fontWeight: '700' }}>
+                {k.target.kind === 'structure' ? '▦ ' : '% '}
+                {name(k.target)} ▾
+              </Text>
+            </Pressable>
+            <IconButton
+              label="✕"
+              color={colors.danger}
+              disabled={draft.keys.length <= 1}
+              onPress={() =>
+                changeWithUndo(`Keyframe at ${formatHm(k.atMs)} removed`, {
+                  ...draft,
+                  keys: draft.keys.filter((x) => x !== k),
+                })
+              }
+            />
           </View>
-          <IconButton label="+" onPress={() => updateKey(k, { atMs: k.atMs + STEP })} />
-          <Pressable
-            onPress={() => setPicker(i)}
-            style={({ pressed }) => ({
-              paddingHorizontal: 12,
-              paddingVertical: 7,
-              borderRadius: 16,
-              backgroundColor: exists(k.target) ? colorOf(k.target) : colors.danger,
-              maxWidth: 130,
-              opacity: pressed ? 0.75 : 1,
-            })}
-          >
-            <Text numberOfLines={1} style={{ color: '#1A1220', fontWeight: '700' }}>
-              {k.target.kind === 'structure' ? '▦ ' : '% '}
-              {name(k.target)} ▾
-            </Text>
-          </Pressable>
-          <IconButton
-            label="✕"
-            color={colors.danger}
-            disabled={draft.keys.length <= 1}
-            onPress={() => setKeys(draft.keys.filter((x) => x !== k))}
-          />
-        </View>
-      ))}
-      <Button kind="secondary" title="+ Add keyframe" onPress={openAdd} />
+        ))}
+        <Button kind="secondary" title="+ Add keyframe" onPress={openAdd} />
 
-      <View style={styles.card}>
-        <Text style={[styles.text, { fontWeight: '700' }]}>Songs over {formatHm(preview.span)}</Text>
-        <Text style={[styles.muted, { marginBottom: 8 }]}>
-          An example, with songs of 3½ minutes. Each block is one song, coloured by mix.
+        <View style={styles.card}>
+          <Text style={[styles.text, { fontWeight: '700' }]}>Songs over {formatHm(preview.span)}</Text>
+          <Text style={[styles.muted, { marginBottom: 8 }]}>
+            An example, with songs of 3½ minutes. Each block is one song, coloured by mix.
+          </Text>
+          <MixStrip ids={preview.ids} color={mixColor} />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 8 }}>
+            {byName(data.rulesets)
+              .filter((r) => preview.ids.includes(r.id))
+              .map((r) => (
+                <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: mixColor[r.id] }} />
+                  <Text style={{ color: colors.muted, fontSize: 12 }}>{r.name}</Text>
+                </View>
+              ))}
+          </View>
+        </View>
+        <Text style={styles.muted}>
+          Times count the play time of the songs before each spot in the party list. In a plan, "Fit to play time"
+          stretches the keyframes so the last one falls at the plan's end.
         </Text>
-        <MixStrip ids={preview.ids} color={mixColor} />
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 8 }}>
-          {byName(data.rulesets)
-            .filter((r) => preview.ids.includes(r.id))
-            .map((r) => (
-              <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: mixColor[r.id] }} />
-                <Text style={{ color: colors.muted, fontSize: 12 }}>{r.name}</Text>
-              </View>
-            ))}
-        </View>
-      </View>
-      <Text style={styles.muted}>
-        Times count the play time of the songs before each spot in the party list. In a plan, "Fit to play time"
-        stretches the keyframes so the last one falls at the plan's end.
-      </Text>
 
-      <Button
-        title="Save"
-        disabled={!valid}
-        onPress={() => {
-          data.saveBlend({ ...draft, name: draft.name.trim() });
-          router.back();
-        }}
-      />
-      {existing ? (
         <Button
-          kind="danger"
-          title="Delete blend"
-          onPress={async () => {
-            if (await confirm('Delete blend', `Delete "${existing.name}"?`, 'Delete')) {
-              data.deleteBlend(existing.id);
-              router.back();
-            }
+          title="Save"
+          disabled={!!problem}
+          onPress={() => {
+            save();
+            guard.leave();
           }}
         />
-      ) : null}
+        {existing ? (
+          <Button
+            kind="danger"
+            title="Delete blend"
+            onPress={async () => {
+              if (await confirm('Delete blend', `Delete "${existing.name}"?`, 'Delete')) {
+                data.deleteBlend(existing.id);
+                guard.leave();
+              }
+            }}
+          />
+        ) : null}
 
-      <Sheet visible={picker !== null} onClose={() => setPicker(null)}>
-        <ScrollView>
-          <Text style={[styles.title, { fontSize: 18, marginBottom: 10 }]}>
-            {picker === 'add' ? 'Add keyframe' : 'Use for this keyframe'}
-          </Text>
-          {picker === 'add' ? (
-            <>
-              <Text style={[styles.muted, { marginBottom: 6 }]}>AT PLAY TIME</Text>
-              <View style={[styles.row, { gap: 10 }]}>
-                <Button
-                  small
-                  kind="secondary"
-                  title="−"
-                  disabled={addAt <= 0}
-                  onPress={() => setAddAt(Math.max(0, addAt - STEP))}
-                />
-                <Text style={[styles.text, { flex: 1, textAlign: 'center', fontSize: 22, fontWeight: '700' }]}>
-                  {formatHm(addAt)}
-                </Text>
-                <Button small kind="secondary" title="+" onPress={() => setAddAt(addAt + STEP)} />
-              </View>
-              <Text style={[styles.muted, { marginVertical: 8 }]}>
-                Steps of 15 minutes{keys.length ? ` · the last keyframe is at ${formatHm(lastMs)}` : ''}
-              </Text>
-              <Text style={[styles.muted, { marginBottom: 6 }]}>USE</Text>
-            </>
-          ) : null}
-          {targetOptions()}
-          {picker === 'add' ? (
-            <>
-              {addTarget && prevAtAdd ? (
+        <Sheet visible={picker !== null} onClose={() => setPicker(null)}>
+          <ScrollView>
+            <Text style={[styles.title, { fontSize: 18, marginBottom: 10 }]}>
+              {picker === 'add' ? 'Add keyframe' : 'Use for this keyframe'}
+            </Text>
+            {picker === 'add' ? (
+              <>
+                <Text style={[styles.muted, { marginBottom: 6 }]}>AT PLAY TIME</Text>
+                <View style={[styles.row, { gap: 10 }]}>
+                  <Button
+                    small
+                    kind="secondary"
+                    title="−"
+                    disabled={addAt <= 0}
+                    onPress={() => setAddAt(Math.max(0, addAt - STEP))}
+                  />
+                  <Text style={[styles.text, { flex: 1, textAlign: 'center', fontSize: 22, fontWeight: '700' }]}>
+                    {formatHm(addAt)}
+                  </Text>
+                  <Button small kind="secondary" title="+" onPress={() => setAddAt(addAt + STEP)} />
+                </View>
                 <Text style={[styles.muted, { marginVertical: 8 }]}>
-                  {sameTarget(prevAtAdd.target, addTarget)
-                    ? `Holds ${name(addTarget)} until ${formatHm(addAt)}.`
-                    : `${name(prevAtAdd.target)} changes to ${name(addTarget)} from ${formatHm(prevAtAdd.atMs)} to ${formatHm(addAt)}.`}
+                  Steps of 15 minutes{keys.length ? ` · the last keyframe is at ${formatHm(lastMs)}` : ''}
                 </Text>
-              ) : null}
-              <Button
-                title="Add keyframe"
-                disabled={!addTarget}
-                style={{ marginTop: 6 }}
-                onPress={() => {
-                  if (addTarget) setKeys([...draft.keys, { atMs: addAt, target: addTarget }]);
-                  setPicker(null);
-                }}
-              />
-            </>
-          ) : null}
-        </ScrollView>
-      </Sheet>
-    </ScrollView>
+                <Text style={[styles.muted, { marginBottom: 6 }]}>USE</Text>
+              </>
+            ) : null}
+            {targetOptions()}
+            {picker === 'add' ? (
+              <>
+                {addTarget && prevAtAdd ? (
+                  <Text style={[styles.muted, { marginVertical: 8 }]}>
+                    {sameTarget(prevAtAdd.target, addTarget)
+                      ? `Holds ${name(addTarget)} until ${formatHm(addAt)}.`
+                      : `${name(prevAtAdd.target)} changes to ${name(addTarget)} from ${formatHm(prevAtAdd.atMs)} to ${formatHm(addAt)}.`}
+                  </Text>
+                ) : null}
+                <Button
+                  title="Add keyframe"
+                  disabled={!addTarget}
+                  style={{ marginTop: 6 }}
+                  onPress={() => {
+                    if (addTarget) setKeys([...draft.keys, { atMs: addAt, target: addTarget }]);
+                    setPicker(null);
+                  }}
+                />
+              </>
+            ) : null}
+          </ScrollView>
+        </Sheet>
+      </ScrollView>
+      <UndoBar />
+      {guard.question}
+    </View>
   );
 }
+
+export default whenLoaded(BlendEditor);

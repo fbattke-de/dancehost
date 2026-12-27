@@ -202,45 +202,57 @@ export async function ensureBpm(tracks: Track[], onProgress?: (done: number, tot
   }
 }
 
+/** Stores tempos and returns how to take that back; a tempo changed again since stays. */
+function store(entries: Map<string, Entry>): () => void {
+  const before = new Map([...entries.keys()].map((id) => [id, cache.get(id)]));
+  const write = (list: Iterable<[string, Entry | undefined]>) => {
+    for (const [id, e] of list) {
+      if (e) cache.set(id, e);
+      else cache.delete(id);
+    }
+    scheduleSave();
+    notify();
+  };
+  if (entries.size) write(entries);
+  return () => write([...before].filter(([id]) => cache.get(id) === entries.get(id)));
+}
+
 /**
  * Corrects a song's tempo by hand (e.g. when a source reports double or half the real BPM).
  * Stored on the device and never overwritten by a lookup. null removes the correction.
+ * Returns the undo.
  */
-export async function setBpm(trackId: string, bpm: number | null): Promise<void> {
+export async function setBpm(trackId: string, bpm: number | null): Promise<() => void> {
   await load();
-  if (bpm === null) cache.delete(trackId);
-  else cache.set(trackId, { bpm: Math.round(bpm), at: Date.now(), manual: true });
+  if (bpm !== null) return store(new Map([[trackId, { bpm: Math.round(bpm), at: Date.now(), manual: true }]]));
+  const old = cache.get(trackId);
+  cache.delete(trackId);
   scheduleSave();
   notify();
+  return () => void (old && !cache.has(trackId) && store(new Map([[trackId, old]])));
 }
 
 /**
  * Confirms the tempo an online source gave for a song: kept like a value set by hand (never
- * replaced by a lookup) and marked as confirmed.
+ * replaced by a lookup) and marked as confirmed. Returns the undo.
  */
-export async function confirmBpm(trackId: string): Promise<void> {
+export async function confirmBpm(trackId: string): Promise<() => void> {
   await load();
   const e = cache.get(trackId);
-  if (e?.bpm == null) return;
-  cache.set(trackId, { ...e, manual: true, confirmed: true, at: Date.now() });
-  scheduleSave();
-  notify();
+  return store(new Map(e?.bpm == null ? [] : [[trackId, { ...e, manual: true, confirmed: true, at: Date.now() }]]));
 }
 
 /**
  * A duplicate of the song was removed: the copy that stays takes over its tempo, unless the user
- * already set one for it.
+ * already set one for it. Returns the undo.
  */
-export async function takeOverBpm(fromIds: string[], toId: string): Promise<void> {
+export async function takeOverBpm(fromIds: string[], toId: string): Promise<() => void> {
   await load();
   const own = cache.get(toId);
-  if (own?.manual) return;
+  if (own?.manual) return () => undefined;
   const from = fromIds.map((id) => cache.get(id)).filter((e): e is Entry => e?.bpm != null);
   const best = from.find((e) => e.manual) ?? (own?.bpm == null ? from[0] : undefined);
-  if (!best) return;
-  cache.set(toId, { ...best });
-  scheduleSave();
-  notify();
+  return store(new Map(best ? [[toId, { ...best }]] : []));
 }
 
 /** The tempo came from an online source and was confirmed by the user. */
@@ -269,13 +281,15 @@ export async function exportAllBpm(): Promise<Record<string, StoredBpm>> {
   return out;
 }
 
+export type BpmImport = { added: number; kept: number; undo: () => void };
+
 /**
  * Adds the tempos of a setup export. Tempos set, tapped or confirmed in the file are added like
  * a friend's (see importManualBpm); tempos found online only fill songs without any tempo here.
  */
-export async function importAllBpm(entries: Record<string, StoredBpm>): Promise<{ added: number; kept: number }> {
+export async function importAllBpm(entries: Record<string, StoredBpm>): Promise<BpmImport> {
   const manual: Record<string, SharedBpm> = {};
-  let added = 0;
+  const online = new Map<string, Entry>();
   let kept = 0;
   await load();
   for (const [id, v] of Object.entries(entries)) {
@@ -287,15 +301,18 @@ export async function importAllBpm(entries: Record<string, StoredBpm>): Promise<
       kept++;
       continue;
     }
-    cache.set(id, { bpm: Math.round(v.bpm), at: Date.now() });
-    added++;
+    online.set(id, { bpm: Math.round(v.bpm), at: Date.now() });
   }
-  if (added) {
-    scheduleSave();
-    notify();
-  }
+  const undo = store(online);
   const r = await importManualBpm(manual);
-  return { added: added + r.added, kept: kept + r.kept };
+  return {
+    added: online.size + r.added,
+    kept: kept + r.kept,
+    undo: () => {
+      undo();
+      r.undo();
+    },
+  };
 }
 
 /** The tempos the user set, tapped or confirmed (not plain online lookups), by Spotify track id. */
@@ -313,9 +330,9 @@ export async function exportManualBpm(): Promise<Record<string, SharedBpm>> {
  * tapped or confirmed here are kept; songs with no tempo or only an online one take the file's
  * value. Returns how many were added and how many were kept.
  */
-export async function importManualBpm(entries: Record<string, SharedBpm>): Promise<{ added: number; kept: number }> {
+export async function importManualBpm(entries: Record<string, SharedBpm>): Promise<BpmImport> {
   await load();
-  let added = 0;
+  const added = new Map<string, Entry>();
   let kept = 0;
   for (const [id, v] of Object.entries(entries)) {
     if (!id || typeof v?.bpm !== 'number' || !(v.bpm >= 20 && v.bpm <= 400)) continue;
@@ -323,19 +340,14 @@ export async function importManualBpm(entries: Record<string, SharedBpm>): Promi
       kept++;
       continue;
     }
-    cache.set(id, {
+    added.set(id, {
       bpm: Math.round(v.bpm),
       at: Date.now(),
       manual: true,
       ...(v.confirmed ? { confirmed: true } : {}),
     });
-    added++;
   }
-  if (added) {
-    scheduleSave();
-    notify();
-  }
-  return { added, kept };
+  return { added: added.size, kept, undo: store(added) };
 }
 
 /** Waits until the tempos stored on this device are loaded. */

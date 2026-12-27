@@ -4,7 +4,7 @@
 
 DanceHost plays music from your Spotify account. You pick the songs that matter, and the app fills the rest of the night from your playlists, following your own mix rules, and can pick only songs with the tags you choose.
 
-This guide takes about five minutes. The pictures are design mockups, so the real app may look slightly different. This guide is for version 0.84.
+This guide takes about five minutes. The pictures are design mockups, so the real app may look slightly different. This guide is for version 0.85.
 
 <p>
 <img src="guide-images/01.webp" alt="Parties home screen with a New party button, the party in progress and past parties" width="240">
@@ -95,6 +95,18 @@ A playlist shows its songs with their tempo and their tags. Tags belong to songs
 - Under **Song tags** at the bottom of the Playlists tab, or in **Settings › Song tags**, add tags, or tap one to rename or delete it. Deleting removes it from all songs and from the filters of all mixes. Renaming to a tag that already exists merges the two.
 
 Tags are saved on your phone only and are part of the setup export. They don't change anything in Spotify.
+
+### Find duplicate songs
+
+Tap **Duplicate songs** at the top of the Playlists tab to find recordings you have more than once, also from different albums. The app reads your own and collaborative playlists and sorts what it finds into three lists:
+
+- **Same playlist:** the same recording more than once inside one playlist. Tap a song, listen to the copies with **▶**, pick the one to keep and tap **Remove the other**. This changes your playlist in Spotify. Tags and tempo stay with the copy you keep. If the two are not the same, tap **Not the same song**.
+- **Across playlists:** recordings that are in several playlists, which is often intended. Tap a song to take it out of a single playlist.
+- **Not sure:** the length or the artist name differs a little. Listen, then tap **Same song** or **Different**. The app remembers your answer on this device.
+
+Spotify doesn't give apps the sound of a song, so the app compares the recording code, and the title, main artist and length. **Same title and length** in yellow means the codes differ: listen before you remove one, because bands sometimes recorded a song twice. Copies with a differently spelled title can be missed. Songs that are greyed out in Spotify are not checked.
+
+**Playlists…** leaves playlists out of the check, for example parties you saved to Spotify. **Check again** reads all playlists again.
 
 <p>
 <img src="guide-images/04.webp" alt="" width="240">
@@ -372,4 +384,4 @@ Import replaces the settings, mixes, structures, blends and song tags on the dev
 
 ---
 
-*DanceHost user guide, version 0.84. Spotify is a trademark of Spotify AB, and this app isn't made or endorsed by Spotify.*
+*DanceHost user guide, version 0.85. Spotify is a trademark of Spotify AB, and this app isn't made or endorsed by Spotify.*

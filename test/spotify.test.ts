@@ -64,3 +64,48 @@ test('a token renewal without an answer gives up', async () => {
   mock.timers.tick(21_000);
   await failed;
 });
+
+/** A playlist at Spotify: removing takes out every copy of a link, as Spotify does. */
+function playlist(ids: (string | null)[], failAdds = 0) {
+  const now = [...ids];
+  answer = (_, init) => {
+    const body = init.body ? JSON.parse(init.body) : null;
+    if (init.method === 'DELETE') {
+      const gone = body.items.map((i: { uri: string }) => i.uri.split(':')[2]);
+      for (let i = now.length; i--; ) if (gone.includes(now[i])) now.splice(i, 1);
+    } else if (init.method === 'POST') {
+      if (failAdds-- > 0) return json({ error: { message: 'Oops' } }, 500);
+      now.splice(body.position, 0, body.uris[0].split(':')[2]);
+    } else return json({ items: now.map((id) => ({ item: id ? { id } : null })), next: null });
+    return json({ snapshot_id: 's' });
+  };
+  return now;
+}
+
+test('removing copies leaves the kept song in its place, once', async () => {
+  const other = playlist(['a', 'keep', 'x', 'b']);
+  await client().removeCopies('p', ['x'], 'keep');
+  assert.deepEqual(other, ['a', 'keep', 'b']);
+  assert.ok(!sent.some((s) => s.startsWith('POST')), 'nothing is added when the kept song is there once');
+  // Songs that can't be read (null) count for the position too.
+  const doubled = playlist(['x', null, 'keep', 'b', 'keep']);
+  await client().removeCopies('p', ['x'], 'keep');
+  assert.deepEqual(doubled, [null, 'keep', 'b']);
+});
+
+test('a kept song that has to be put back is tried again', async () => {
+  const now = playlist(['keep', 'b', 'keep'], 1);
+  const job = client().removeCopies('p', [], 'keep');
+  for (let i = 0; i < 50; i++) {
+    await new Promise((r) => setImmediate(r));
+    mock.timers.tick(200);
+  }
+  await job;
+  assert.deepEqual(now, ['keep', 'b']);
+});
+
+test('nothing is removed when the song to keep is no longer in the playlist', async () => {
+  const now = playlist(['x', 'b']);
+  await assert.rejects(client().removeCopies('p', ['x'], 'keep'), /Check again/);
+  assert.deepEqual(now, ['x', 'b']);
+});

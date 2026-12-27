@@ -94,5 +94,11 @@ export const KEYS = {
   activeParty: 'spotifyparty.activeParty.v1',
   /** The party that plays (or played last), which may be another one than the one shown. */
   liveParty: 'spotifyparty.liveParty.v1',
+  /** The user's answers to "same song or different?" (see engine/duplicates). */
+  dupAnswers: 'spotifyparty.dupAnswers.v1',
+  /** Playlists left out of the check for duplicate songs. */
+  dupSkip: 'spotifyparty.dupSkip.v1',
+  /** How many duplicates the last check found. */
+  dupSummary: 'spotifyparty.dupSummary.v1',
   playlistCache: 'spotifyparty.playlists.v1',
 } as const;

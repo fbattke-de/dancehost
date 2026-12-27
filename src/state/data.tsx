@@ -116,6 +116,8 @@ export interface DataValue {
   getPool: (playlistId: string) => Promise<Track[]>;
   /** Playlists are read again when needed next; without a connection the songs read before are used. */
   clearPools: () => void;
+  /** Songs were taken out of a playlist in Spotify: read it again when needed next. */
+  songsRemoved: (playlistId: string, count: number) => void;
 }
 
 /** Renames (or with null, removes) a tag in the tag filters of all mixes. */
@@ -149,7 +151,11 @@ export const SCREEN_ON_DEFAULT = Platform.OS !== 'android';
 
 export const DataContext = createContext<DataValue | null>(null);
 
-function usePersisted<T>(key: string, fallback: T, onLoaded: () => void): [T, (updater: (prev: T) => T) => void] {
+export function usePersisted<T>(
+  key: string,
+  fallback: T,
+  onLoaded: () => void,
+): [T, (updater: (prev: T) => T) => void] {
   const [value, setValue] = useState<T>(fallback);
   const loadedRef = useRef(false);
   useEffect(() => {
@@ -372,6 +378,13 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
     getPool,
     clearPools: () => clearPools(),
+    songsRemoved: (playlistId, count) => {
+      const pool = pools.current.get(playlistId);
+      if (pool) pool.stale = true;
+      setPlaylists((prev) =>
+        prev.map((p) => (p.id === playlistId ? { ...p, trackCount: Math.max(0, p.trackCount - count) } : p)),
+      );
+    },
   };
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;

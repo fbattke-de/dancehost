@@ -8,6 +8,7 @@ import { colors, Loading, notify } from '../components/ui';
 import { onStorageError } from '../lib/storage';
 import { AuthProvider, useAuth } from '../state/auth';
 import { DataProvider } from '../state/data';
+import { DuplicatesProvider } from '../state/duplicates';
 import { PartyProvider } from '../state/party';
 
 function Gate() {
@@ -19,25 +20,34 @@ function Gate() {
   return (
     <DataProvider>
       <PartyProvider>
-        <Stack
-          screenOptions={{
-            headerStyle: { backgroundColor: colors.card },
-            headerTintColor: colors.text,
-            // Keep content clear of the Android gesture bar / iPhone home indicator.
-            contentStyle: { backgroundColor: colors.bg, paddingBottom: insets.bottom },
-          }}
-        >
-          <Stack.Screen name="(tabs)" options={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }} />
-          <Stack.Screen name="callback" options={{ headerShown: false }} />
-          <Stack.Screen name="party" options={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }} />
-          <Stack.Screen name="search" options={{ title: 'Add to manual list' }} />
-          <Stack.Screen name="save" options={{ title: 'Save party to Spotify' }} />
-          <Stack.Screen name="ruleset/[id]" options={{ title: 'Mix' }} />
-          <Stack.Screen name="structure/[id]" options={{ title: 'Structure' }} />
-          <Stack.Screen name="blend/[id]" options={{ title: 'Blend' }} />
-          <Stack.Screen name="bpm/[id]" options={{ title: 'Playlist' }} />
-          <Stack.Screen name="guide" options={{ title: 'User guide', contentStyle: { backgroundColor: colors.bg } }} />
-        </Stack>
+        <DuplicatesProvider>
+          <Stack
+            screenOptions={{
+              headerStyle: { backgroundColor: colors.card },
+              headerTintColor: colors.text,
+              // Keep content clear of the Android gesture bar / iPhone home indicator.
+              contentStyle: { backgroundColor: colors.bg, paddingBottom: insets.bottom },
+            }}
+          >
+            <Stack.Screen
+              name="(tabs)"
+              options={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}
+            />
+            <Stack.Screen name="callback" options={{ headerShown: false }} />
+            <Stack.Screen name="party" options={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }} />
+            <Stack.Screen name="search" options={{ title: 'Add to manual list' }} />
+            <Stack.Screen name="save" options={{ title: 'Save party to Spotify' }} />
+            <Stack.Screen name="ruleset/[id]" options={{ title: 'Mix' }} />
+            <Stack.Screen name="structure/[id]" options={{ title: 'Structure' }} />
+            <Stack.Screen name="blend/[id]" options={{ title: 'Blend' }} />
+            <Stack.Screen name="bpm/[id]" options={{ title: 'Playlist' }} />
+            <Stack.Screen name="duplicates" options={{ title: 'Duplicate songs' }} />
+            <Stack.Screen
+              name="guide"
+              options={{ title: 'User guide', contentStyle: { backgroundColor: colors.bg } }}
+            />
+          </Stack>
+        </DuplicatesProvider>
       </PartyProvider>
     </DataProvider>
   );

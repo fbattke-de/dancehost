@@ -227,6 +227,22 @@ export async function confirmBpm(trackId: string): Promise<void> {
   notify();
 }
 
+/**
+ * A duplicate of the song was removed: the copy that stays takes over its tempo, unless the user
+ * already set one for it.
+ */
+export async function takeOverBpm(fromIds: string[], toId: string): Promise<void> {
+  await load();
+  const own = cache.get(toId);
+  if (own?.manual) return;
+  const from = fromIds.map((id) => cache.get(id)).filter((e): e is Entry => e?.bpm != null);
+  const best = from.find((e) => e.manual) ?? (own?.bpm == null ? from[0] : undefined);
+  if (!best) return;
+  cache.set(toId, { ...best });
+  scheduleSave();
+  notify();
+}
+
 /** The tempo came from an online source and was confirmed by the user. */
 export function isConfirmedBpm(trackId: string): boolean {
   return !!cache.get(trackId)?.confirmed;

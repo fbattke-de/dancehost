@@ -5,9 +5,11 @@ import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
 import { ManageTags } from '../../components/ManageTags';
 import { Banner, Chip, colors, Field, styles } from '../../components/ui';
 import { useData } from '../../state/data';
+import { useDuplicates } from '../../state/duplicates';
 
 export default function PlaylistsScreen() {
   const data = useData();
+  const { summary } = useDuplicates();
   const [query, setQuery] = useState('');
   const [onlyMine, setOnlyMine] = useState(true);
   const [sort, setSort] = useState<'size' | 'added' | 'title'>('size');
@@ -63,6 +65,29 @@ export default function PlaylistsScreen() {
         ))}
       </View>
       {addedLoading ? <Text style={styles.muted}>Looking up when songs were last added…</Text> : null}
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => router.push('/duplicates')}
+        style={({ pressed }) => [
+          styles.card,
+          { borderWidth: 1, borderColor: colors.border, gap: 2, opacity: pressed ? 0.7 : 1 },
+        ]}
+      >
+        <View style={styles.row}>
+          <Text style={[styles.text, { flex: 1, fontWeight: '600' }]}>Duplicate songs</Text>
+          <Text style={styles.muted}>›</Text>
+        </View>
+        {!summary ? (
+          <Text style={styles.muted}>Find the same recording more than once, also from different albums.</Text>
+        ) : summary.inside + summary.across + summary.unsure === 0 ? (
+          <Text style={styles.muted}>None found</Text>
+        ) : (
+          <Text style={styles.muted}>
+            <Text style={summary.inside ? { color: colors.warn } : null}>{summary.inside} inside a playlist</Text> ·{' '}
+            {summary.across} across playlists · {summary.unsure} not sure
+          </Text>
+        )}
+      </Pressable>
       <Text style={styles.muted}>Tap a playlist to see its songs, tag them and set their tempos.</Text>
     </View>
   );
@@ -104,6 +129,11 @@ export default function PlaylistsScreen() {
               </Text>
             </View>
             {data.isMine(item) ? null : <Text style={styles.muted}>by {item.ownerName}</Text>}
+            {summary?.perPlaylist[item.id] ? (
+              <Text style={[styles.muted, { color: colors.warn }]}>
+                {summary.perPlaylist[item.id]} duplicate{summary.perPlaylist[item.id] === 1 ? '' : 's'}
+              </Text>
+            ) : null}
             {readable === false ? (
               <Text style={[styles.muted, { color: colors.warn }]}>
                 Spotify does not let the app read the songs of this playlist.

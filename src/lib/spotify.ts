@@ -229,6 +229,63 @@ export class SpotifyClient {
     return j?.items?.[0]?.added_at ?? null;
   }
 
+  /**
+   * Takes songs out of a playlist. keepId: the copy that stays (once); without it in the playlist
+   * nothing is removed. Songs are given by the id they have in the playlist.
+   */
+  async removeCopies(playlistId: string, removeIds: string[], keepId?: string): Promise<void> {
+    const path = `/playlists/${encodeURIComponent(playlistId)}/items`;
+    const uri = (id: string) => `spotify:track:${id}`;
+    // Read now: the playlist may have changed since the check. Every row counts for the position.
+    const read = async () => {
+      const ids: (string | undefined)[] = [];
+      let next: string | null = `${path}?limit=50`;
+      while (next) {
+        const page: Json = await this.request(next);
+        for (const el of page.items ?? []) {
+          const t = el?.item ?? el?.track;
+          ids.push(t?.linked_from?.id ?? t?.id);
+        }
+        next = page.next;
+      }
+      return ids;
+    };
+    const ids = await read();
+    const first = keepId ? ids.indexOf(keepId) : -1;
+    if (keepId && first < 0) throw new SpotifyError('This playlist has changed. Check again first.', 0, 'CHANGED');
+    const others = removeIds.filter((id) => id !== keepId && ids.includes(id));
+    // Spotify removes every copy of a link, so a doubled link is taken out and put back once.
+    const doubled = !!keepId && ids.lastIndexOf(keepId) !== first;
+    const remove = doubled ? [...others, keepId] : others;
+    for (let i = 0; i < remove.length; i += 100)
+      await this.request(path, {
+        method: 'DELETE',
+        body: JSON.stringify({ items: remove.slice(i, i + 100).map((id) => ({ uri: uri(id) })) }),
+      });
+    if (!doubled) return;
+    const position = ids.slice(0, first).filter((id) => !id || !remove.includes(id)).length;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.request(path, { method: 'POST', body: JSON.stringify({ uris: [uri(keepId)], position }) });
+        return;
+      } catch (e) {
+        // It may have arrived without an answer: look before trying again.
+        const there = await read().then(
+          (now) => now.includes(keepId),
+          () => false,
+        );
+        if (there) return;
+        if (attempt >= 3)
+          throw new SpotifyError(
+            `Both copies were removed, but the song could not be put back. Add it to the playlist again in Spotify. (${e instanceof Error ? e.message : String(e)})`,
+            0,
+            'NOT_RESTORED',
+          );
+        await sleep(1000 * attempt);
+      }
+    }
+  }
+
   async searchTracks(query: string, offset = 0): Promise<Track[]> {
     const q = new URLSearchParams({
       q: query,

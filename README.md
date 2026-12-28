@@ -125,8 +125,8 @@ Options:
 
 ### iOS app (native)
 
-**The iOS code has not been compiled yet**, so expect to fix a few things on the first build. The native iPhone app
-connects directly to the Spotify app like the Android version. Details and open points: `docs/ios-build.md`.
+**The iPhone app builds on GitHub without errors, but nobody has run it on an iPhone yet.** While it is on the
+screen, it connects directly to the Spotify app like the Android version. Details and open points: `docs/ios-build.md`.
 
 You need:
 - A **Mac** with a current **Xcode**, **Node 22**, and **CocoaPods** (`brew install cocoapods`)

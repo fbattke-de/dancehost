@@ -4,14 +4,14 @@
 
 DanceHost plays music from your Spotify account. You pick the songs that matter, and the app fills the rest of the night from your playlists, following your own mix rules, and can pick only songs with the tags you choose.
 
-This guide takes about five minutes. The pictures are design mockups, so the real app may look slightly different. This guide is for version 0.87.
+This guide takes about five minutes. The pictures show the web version with made-up playlists; the Android app looks the same. This guide is for version 0.87.
 
 <p>
-<img src="guide-images/01.webp" alt="Parties home screen with a New party button, the party in progress and past parties" width="240">
-<img src="guide-images/02.webp" alt="Party list with manual songs on top, auto-generated songs below and the player at the bottom" width="240">
+<img src="guide-images/01.webp" alt="Parties tab: the running party at the top with Continue, below it the list of parties" width="240">
+<img src="guide-images/02.webp" alt="A running party: manual songs at the top, auto-generated songs below, the player at the bottom" width="240">
 </p>
 
-[Spotify setup](#setup) · [Install](#start) · [Tag songs](#tags) · [Mixes](#rules) · [Structures](#structure) · [Blends](#blend) · [Run a party](#party) · [Add songs](#add) · [Fix auto picks](#auto) · [Save to Spotify](#save) · [Plan ahead](#plan) · [BPM](#bpm) · [Settings](#settings) · [Backup](#backup)
+[Spotify setup](#setup) · [Install](#start) · [Tag songs](#tags) · [New songs](#new-songs) · [Duplicates](#duplicates) · [Mixes](#rules) · [Structures](#structure) · [Blends](#blend) · [Run a party](#party) · [Add songs](#add) · [Fix auto picks](#auto) · [Save to Spotify](#save) · [Plan ahead](#plan) · [BPM](#bpm) · [Settings](#settings) · [Backup](#backup)
 
 <a id="setup"></a>
 
@@ -25,18 +25,18 @@ When you open the app the first time, the login page shows **Setup with your Spo
 
 1. Go to [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) and log in with your normal Spotify account. If asked, accept the developer terms.
 2. Click **Create app**. Enter any name, such as “DanceHost”, and a short description.
-3. Under **Which API/SDKs are you planning to use?**, tick **Web API**. If you'll use the Android app, also tick **Android**; for the native iPhone app (built from source with Xcode), tick **iOS**.
+3. Under **Which API/SDKs are you planning to use?**, tick **Web API**. If you'll use the Android app, also tick **Android**; for the [iPhone app](#iphone-app), tick **iOS**.
 4. Under **Redirect URIs**, paste the addresses below one at a time and click **Add** after each one. You only need the ones for the devices you'll use, but adding all three does no harm.
-   - `spotifyparty://callback` — Android app, and the native iPhone app if you build it with Xcode
-   - `https://fbspotifyparty.pages.dev/callback` — iPhone web app. If you host your own copy, use your own site address instead.
+   - `spotifyparty://callback` — Android app and iPhone app
+   - `https://fbspotifyparty.pages.dev/callback` — Web version, for example in Safari on an iPhone. If you host your own copy, use your own site address instead.
    - `http://127.0.0.1:8080/callback` — Browser on a computer
 5. Tick the terms box and click **Save**.
-6. **Android app, optional but recommended:** open your developer app's **Settings**, click **Edit**, and under **Android packages** add:
+6. <a id="android-setup"></a>**Android app, optional but recommended:** open your developer app's **Settings**, click **Edit**, and under **Android packages** add:
    - `app.spotifyparty.mobile` — Package name
    - `5E:8F:16:06:2E:A3:CD:2C:4A:0D:54:78:76:BA:A6:F3:8C:AB:F6:25` — SHA-1 fingerprint. If you built the APK yourself, use the one of your own signing key instead; the app shows it on its setup page.
 
-   Click **Add**, then **Save** at the bottom of the page. Don't forget Save: without it the entry is lost. This lets the Android app control the Spotify app on the phone directly, so playback reacts instantly and keeps working with a weak connection (see “Direct connection on Android” below). If you skip it, the app controls playback online instead.
-7. **Native iPhone app, only if you build it with Xcode:** in the same **Settings**, under **iOS app bundles**, add `app.spotifyparty.mobile` (or the bundle ID you built it with), click **Add** and **Save**. This lets the iPhone app control the Spotify app directly, like on Android. It uses the same `spotifyparty://callback` redirect URI as the Android app, so no extra one is needed. The iPhone web app from Safari needs none of this.
+   Click **Add**, then **Save** at the bottom of the page. Don't forget Save: without it the entry is lost. This lets the Android app control the Spotify app on the phone directly, so playback reacts instantly and keeps working with a weak connection (see [Direct connection](#direct)). If you skip it, the app controls playback online instead.
+7. <a id="ios-setup"></a>**[iPhone app](#iphone-app), optional but recommended:** in the same **Settings**, under **iOS app bundles**, add the **bundle ID** that the app shows on its own setup page, click **Add** and **Save**. Copy it from there: the tool that signs the app usually changes it. This lets the iPhone app control the Spotify app on the phone directly (see [Direct connection](#direct)). If you skip it, the app controls playback online instead. The web version doesn't need this step.
 8. Open your developer app's **Settings** and copy the **Client ID**. You don't need the Client secret.
 9. In DanceHost, tap **Setup with your Spotify account** on the login page, paste the Client ID and tap **Use this Client ID**. It's saved on that device. Then tap **Log in with Spotify**. To change it later, log out in Settings and tap **Change Spotify app setup** on the login page.
 10. **Friends, optional:** as the app's owner you can always log in, so you don't need to add yourself anywhere. To let friends use your Spotify app, open **User Management**, add their name and Spotify email (up to 5 people), and give them your Client ID.
@@ -44,7 +44,7 @@ When you open the app the first time, the login page shows **Setup with your Spo
 > **Redirect URIs must match exactly:** same spelling and no trailing slash. Spotify doesn't accept `localhost`, so always use `127.0.0.1`.
 
 <p>
-<img src="guide-images/03.webp" alt="Login page with the Set up your Spotify app steps: open the dashboard, add redirect addresses, add users, paste the Client ID" width="240">
+<img src="guide-images/03.webp" alt="Setup page: open the Spotify dashboard, copy the redirect addresses, paste the Client ID" width="240">
 </p>
 
 <a id="start"></a>
@@ -55,24 +55,45 @@ When you open the app the first time, the login page shows **Setup with your Spo
 
 #### Android
 
-1. Copy `DanceHost.apk` to the phone, for example by USB, email or cloud drive.
+1. Download `DanceHost-<version>.apk` on the phone from the [releases page](https://github.com/fbattke-de/dancehost/releases).
 2. Tap the file to install it. If Android blocks it, allow **Install unknown apps** for the app you opened it from, then tap it again.
-3. Open **DanceHost**.
+3. Open **DanceHost**. Installing a newer version over an older one keeps your data.
 
 #### iPhone
 
-1. If you host your own copy, upload the `dist` folder to a free static host, for example **Cloudflare Pages** (Workers & Pages › Create › Pages › Upload assets) or **Netlify Drop** (app.netlify.com/drop). Note the site address it gives you.
-2. Open the site in **Safari** on the iPhone.
-3. Tap **Share**, then **Add to Home Screen**, and open it from the home screen.
+1. Open [fbspotifyparty.pages.dev](https://fbspotifyparty.pages.dev) in **Safari**. This web version is the simple way.
+2. Tap **Share**, then **Add to Home Screen**, and open it from the home screen.
+3. Keep it open on the screen during a party. There is also an [iPhone app](#iphone-app), but it is untested.
 
 #### Computer
 
 1. In the app folder, run `node serve-web.mjs`.
 2. Open `http://127.0.0.1:8080` in your browser. Don't use localhost.
 
+<a id="iphone-app"></a>
+
+### The iPhone app (untested)
+
+Some releases on the [releases page](https://github.com/fbattke-de/dancehost/releases) also have an iPhone app, `DanceHost-<version>-unsigned.ipa`. It builds without errors, but **nobody has run it on an iPhone yet**. If you just want to use DanceHost, take the web version.
+
+The file isn't signed, and iPhones only install signed apps. You sign it with your own Apple ID while installing it, which is free. You need a Windows PC or a Mac and a USB cable.
+
+1. Install it with one of these tools:
+   - [Sideloadly](https://sideloadly.io): install it on the computer. On Windows it also needs the versions of iTunes and iCloud linked on its page, not the ones from the Microsoft Store. Connect the iPhone by cable, unlock it and tap **Trust**. Drag the `.ipa` file into Sideloadly, enter your Apple ID and click **Start**.
+   - [AltStore Classic](https://faq.altstore.io): use AltServer on the computer to put AltStore on the iPhone, as described on its page. Download the `.ipa` file on the iPhone. In AltStore, open **My Apps**, tap **+** and pick the file.
+2. On the iPhone, open **Settings › General › VPN & Device Management**, tap your Apple ID and tap **Trust**.
+3. Turn on **Settings › Privacy & Security › Developer Mode**. The iPhone restarts.
+4. Open DanceHost and follow its setup page. It shows the bundle ID for [your Spotify app](#ios-setup).
+
+With a free Apple ID the app stops opening after 7 days. Both tools can renew it while the computer is on and the iPhone is in the same Wi-Fi. Sign it again with the same Apple ID, and your data stays. The tools are not from us and need your Apple ID password; a separate Apple ID just for this is safer.
+
+### Your own copy of the web version
+
+Upload the `dist` folder to a free static host, for example **Cloudflare Pages** (Workers & Pages › Create › Pages › Upload assets) or **Netlify Drop** (app.netlify.com/drop). Add its address with `/callback` at the end to the redirect URIs of your Spotify app.
+
 ### First sign-in
 
-Tap **Sign in with Spotify** and approve. The app never sees your password. If Spotify refuses the sign-in, your account isn't on the User Management list of the Client ID in use. Ask the app owner to add you, or set up your own app as in Part 1.
+Tap **Log in with Spotify** and approve. The app never sees your password. If Spotify refuses the sign-in, your account isn't on the User Management list of the Client ID in use. Ask the app owner to add you, or set up your own app as in Part 1.
 
 This guide is in the app too. Tap **Read the docs** at the bottom of the login screen, or open it from **Settings**.
 
@@ -96,7 +117,17 @@ A playlist shows its songs with their tempo and their tags. Tags belong to songs
 
 Tags are saved on your phone only and are part of the setup export. They don't change anything in Spotify.
 
-### Find new songs
+<p>
+<img src="guide-images/04.webp" alt="Playlists tab: Find new songs and Duplicate songs at the top, below them the playlists with their song counts" width="240">
+<img src="guide-images/05.webp" alt="The playlist Lindy Mid with three songs selected and the Tags button at the bottom" width="240">
+<img src="guide-images/06.webp" alt="The panel of one song: its tags at the top, the tempo pad at the bottom" width="240">
+</p>
+
+<a id="new-songs"></a>
+
+*Playlists tab*
+
+## Find new songs
 
 Tap **Find new songs** at the top of the Playlists tab to listen through another playlist and add what you don't have yet to one of yours.
 
@@ -104,12 +135,23 @@ Tap **Find new songs** at the top of the Playlists tab to listen through another
 - **Add to:** one of your own or collaborative playlists.
 - The app then counts the songs that are new. **Show** lists the ones you already have. Those with a different length come first, because they may be another version: listen to theirs and yours, and tap **Check anyway** to put a song back. **Same title and length** in yellow means the recording codes differ, so it may still be another recording.
 - **Start listening** plays each new song from 25%. **Copy** and **Skip** go on to the next song, **Go back** returns to the one before so you can decide again, **Forward 25%** jumps ahead by a quarter of the song (until 70% of it), and **Restart** plays the current song from the beginning. The bar under the title shows the position in the song.
-- **End & add** puts the copied songs at the end of your playlist in Spotify. Until then nothing is added. If you leave before that, the music stops and the app keeps your choices, also when it is closed.
+- **End & add** puts the copied songs at the end of your playlist in Spotify. Until then nothing is added. If you leave before that, the music stops and the app keeps your choices, also when it is closed. The start screen then says, for example, “4 songs chosen, but not added yet”: tap **Add now** there, or go on listening.
 - **Continue from where I left off** goes on with the rest the next time. Skipped songs don't come up again for the same playlist, whichever playlist you listen to. Switch on **Include previously skipped** to hear them again.
 
 A running party waits while you listen: go back to it and press play. What you skipped is saved on your device and is part of the setup export.
 
-### Find duplicate songs
+<p>
+<img src="guide-images/07.webp" alt="Find new songs: listen to Friday Swing Social, add to Lindy Mid, 30 new songs to check" width="240">
+<img src="guide-images/08.webp" alt="Listening screen: song 9 of 30 with its position bar, and the buttons Copy, Skip, Go back, Forward 25%, Restart and End & add 4 songs" width="240">
+<img src="guide-images/09.webp" alt="Songs already in Lindy Mid: two with a different length first, each with play buttons and Check anyway" width="240">
+<img src="guide-images/10.webp" alt="The start screen after leaving early: 4 songs chosen, but not added yet, with Add now, Continue from where I left off and Include previously skipped" width="240">
+</p>
+
+<a id="duplicates"></a>
+
+*Playlists tab*
+
+## Find duplicate songs
 
 Tap **Duplicate songs** at the top of the Playlists tab to find recordings you have more than once, also from different albums. The app reads your own and collaborative playlists and sorts what it finds into three lists:
 
@@ -122,9 +164,8 @@ Spotify doesn't give apps the sound of a song, so the app compares the recording
 **Playlists…** leaves playlists out of the check, for example parties you saved to Spotify. **Check again** reads all playlists again.
 
 <p>
-<img src="guide-images/04.webp" alt="" width="240">
-<img src="guide-images/05.webp" alt="" width="240">
-<img src="guide-images/06.webp" alt="" width="240">
+<img src="guide-images/11.webp" alt="Duplicate songs, list Same playlist: two recordings that are twice in All Lindy" width="240">
+<img src="guide-images/12.webp" alt="Choosing which copy of Jersey Bounce to keep, with Remove the other and Not the same song" width="240">
 </p>
 
 <a id="rules"></a>
@@ -135,7 +176,7 @@ Spotify doesn't give apps the sound of a song, so the app compares the recording
 
 A mix says where auto-picked songs come from. Add playlists and give each a share, for example 80% Lindy Mid, 15% Lindy Fast and 5% Shim Sham. Songs that are greyed out in Spotify (not available in your country right now) are skipped: the app never picks or plays them, and they don't show up in search or on the playlist screen. If Spotify offers another version of a song that plays in your country, that version is used.
 
-- Drag a slider or type a number to set each share. The coloured bar shows the mix.
+- Drag a slider or type a number to set each share.
 - When you change one share, the others adjust in proportion so the total stays at **100%**.
 - Mixes point at playlists directly. A filter can narrow down which songs of a playlist are used (see below).
 - The same playlist can be in a mix more than once, each time with its own filter and share. For example 80% of “All Lindy” with “slow”, and 20% of “All Lindy” with “BPM between 160 and 200”.
@@ -149,8 +190,9 @@ A mix says where auto-picked songs come from. Add playlists and give each a shar
 - The mix list shows each filter, such as “Lindy Mid 70% (tagged medium)”. **Remove filter** on the filter screen takes it away.
 
 <p>
-<img src="guide-images/07.webp" alt="" width="240">
-<img src="guide-images/08.webp" alt="Mix editor with three playlists at 80, 15 and 5 percent, and a 130 to 160 bpm range on Lindy Mid" width="240">
+<img src="guide-images/13.webp" alt="Rules tab with four mixes, each with its playlists, shares and filters" width="240">
+<img src="guide-images/14.webp" alt="Mix editor with three playlists at 80, 15 and 5 percent, and a 130 to 160 bpm filter on Lindy Mid" width="240">
+<img src="guide-images/15.webp" alt="Expression filter: (easy OR blues) AND NOT hard AND BPM < 140, with the orange cursor at the end and the buttons for tags, AND, OR, NOT, brackets and bpm" width="240">
 </p>
 
 <a id="structure"></a>
@@ -159,18 +201,18 @@ A mix says where auto-picked songs come from. Add playlists and give each a shar
 
 ## Combine mixes into a structure
 
-A structure combines mixes in a regular pattern, such as *every 3 songs, play 1 from Blues set, and all other songs from Lindy social*. The preview strip shows the next nine slots so you can check the rhythm.
+A structure combines mixes in a regular pattern, such as *every 3 songs, play 1 from Blues set, and all other songs from Lindy social*. Each step says how many songs come from which mix, and the line **Pattern** below shows the order that repeats.
 
 ### Backup playlist
 
-Pick a big, safe playlist as a backup. If a mix runs out of unused songs, the app takes songs from the backup and marks them with an amber `Backup` label. Songs only repeat if the backup runs out too.
+Pick a big, safe playlist as a backup in **Settings › Backup playlist**. If a mix runs out of unused songs, the app takes songs from the backup and marks them with an amber `Backup` label. Songs only repeat if the backup runs out too.
 
 Mixes, structures and blends are saved on your phone and can be reused for any party. The **Rules** tab shows one kind at a time: tap **Mixes**, **Structures** or **Blends** at the top (each button shows how many there are). Lists are sorted A to Z; once a list has six or more items, a search field filters it as you type. The round **+** button creates a new item of the kind shown.
 
 **Long-press** an item for **Rename**, **Duplicate**, **Where used** (for example “used in blend Evening”) and **Delete**. Before deleting, the app tells you where the item is used; those steps or keyframes are removed with it.
 
 <p>
-<img src="guide-images/09.webp" alt="Structure screen with the every-3rd-song rule, a 9-slot preview, the backup playlist and Clone structure" width="240">
+<img src="guide-images/16.webp" alt="Structure with two steps: 2 songs from Lindy social, then 1 song from Blues set" width="240">
 </p>
 
 <a id="blend"></a>
@@ -190,8 +232,8 @@ A blend moves from one structure (or mix) to another over the party's play time.
 - In a **plan**, **Fit to play time** (on by default) stretches the keyframes so the last one falls at the plan's end: a 2-hour plan with the blend above holds Early until 1:20 and is Late at 2:00. Turn it off to keep the keyframes at their own times. Changing it, or the play time, only affects new songs; use Regenerate from here to re-pick the rest.
 
 <p>
-<img src="guide-images/10.webp" alt="Blend editor" width="240">
-<img src="guide-images/11.webp" alt="Add keyframe" width="240">
+<img src="guide-images/17.webp" alt="Blend editor: chart from Warm-up hour to Social night to Wind down, and the keyframes" width="240">
+<img src="guide-images/18.webp" alt="Add keyframe: the play time, and the structures and mixes to choose from" width="240">
 </p>
 
 <a id="party"></a>
@@ -215,7 +257,7 @@ A plan's menu has **Start as live party**, **New plan, same setup** (same struct
 - `Manual` songs you chose. Use ↑ and ↓ to reorder, or tap × to remove one. Tap **⇅** to spread a song: it moves to a random spot among the auto songs (never the next two, never right next to another spread song) and shows **MANUAL** there. **⇅ Spread all manual songs** spreads all upcoming manual songs evenly, and **⤒ Bring back** gathers them again.
 - `Auto-generated` songs that follow the manual part. Each shows which mix picked it. Auto picks never repeat a song within the party, including songs you added by hand.
 
-**Undo:** after you add, move, spread, remove, replace or regenerate songs, a bar at the bottom says what changed, for example “Song replaced”. Tap **Undo** within five seconds to get the list back exactly as it was; a replacement song goes back into the pool and can still be picked later.
+<a id="undo"></a>**Undo:** after you add, move, spread, remove, replace or regenerate songs, a bar at the bottom says what changed, for example “Song replaced”. Tap **Undo** within five seconds to get the list back exactly as it was; a replacement song goes back into the pool and can still be picked later.
 
 The same bar appears for eight seconds in the rest of the app:
 
@@ -228,19 +270,19 @@ The same bar appears for eight seconds in the rest of the app:
 
 Undo takes back only that one change. What you changed since then stays.
 
-**Unsaved changes:** if you go back from a mix, structure, blend or filter you changed, the app asks first: **Save and go back** (for a filter **Keep changes and go back**), **Discard changes** or **Keep editing**. If it can't be saved yet, for example because a mix has no playlist, the question says why and saving is grey. In a browser, closing or reloading the page asks as well, in the browser's own words.
+<a id="unsaved"></a>**Unsaved changes:** if you go back from a mix, structure, blend or filter you changed, the app asks first: **Save and go back** (for a filter **Keep changes and go back**), **Discard changes** or **Keep editing**. If it can't be saved yet, for example because a mix has no playlist, the question says why and saving is grey. In a browser, closing or reloading the page asks as well, in the browser's own words.
 
 For more detail, set **Settings › Party list › Song details** to **Detailed**. Songs then show their tags between the bpm and the artist, such as “172 bpm · fast · hard · Count Basie”, and auto songs get an extra line with the mix and the playlist the song came from, such as “Lindy social › Lindy Fast”. A switch adds the mix's filters (bpm range and song tags) to that line. Switches below the setting choose which of these to show.
 
 ### Player
 
-The bar at the bottom shows the current song, the device and the progress. Use pause/play and skip, **Tap bpm** to tap the tempo of the playing song, or **restart** to play the current song from the beginning. The app keeps the whole list itself and only sends Spotify one song at a time, so your Spotify queue stays clean.
+The bar at the bottom shows the current song, the device and the progress. Use pause/play and skip, **Tap bpm** to tap the tempo of the playing song, or **⏮** to play the current song from the beginning. The app keeps the whole list itself and only sends Spotify one song at a time, so your Spotify queue stays clean.
 
 **If the connection to Spotify drops:** a yellow banner says so, and the app keeps retrying every few seconds. **Retry now** checks at once. Spotify keeps playing meanwhile: the current song and the next one, which is already in its queue. When the connection is back, the app catches up by itself, and also whenever you switch back to it.
 
-**Direct connection on Android:** the Android app controls the Spotify app on the same phone directly, not through the internet. Play, pause, skip and queueing react at once and keep working in airplane mode, as long as the songs are downloaded in Spotify. Next to the device name, the player shows the connection type: **direct** (green) when the app talks to the Spotify app on the phone, **web** when it goes through the internet. The web and iPhone versions always show **web**. The first time, Spotify may ask you to allow DanceHost to control it. This needs the package name and SHA-1 fingerprint registered in your Spotify developer app (see [Set up Spotify](#android-setup)).
+<a id="direct"></a>**Direct connection (Android app and iPhone app):** the app controls the Spotify app on the same phone directly, not through the internet. Play, pause, skip and queueing react at once and keep working in airplane mode, as long as the songs are downloaded in Spotify. Next to the device name, the player shows the connection type: **direct** (green) when the app talks to the Spotify app on the phone, **web** when it goes through the internet. The web version always goes through the internet, also on a phone. On an iPhone the direct connection only lasts while DanceHost is on the screen; the app connects again when you come back to it. The first time, Spotify may ask you to allow DanceHost to control it. This needs an entry in your Spotify developer app: the package name and SHA-1 fingerprint for [Android](#android-setup), the bundle ID for the [iPhone app](#ios-setup).
 
-If the direct connection can't be made, for example because the fingerprint isn't registered or Spotify isn't installed, the app falls back to the internet connection and shows a yellow banner with **Connect to Spotify app**. It tries again by itself every 30 seconds. To play on another device, such as a speaker, pick it under the device name. That always goes through the internet. Loading playlists and filling the party with new songs also needs the internet, so prepare the party while you're online.
+If the direct connection can't be made, for example because that entry is missing or Spotify isn't installed, the app falls back to the internet connection and shows a yellow banner with **Connect to Spotify app**. It tries again by itself every 30 seconds. To play on another device, such as a speaker, pick it under the device name. That always goes through the internet. Loading playlists and filling the party with new songs also needs the internet, so prepare the party while you're online.
 
 **Spotify's own queue:** a few seconds after a song starts, the app puts the next one into Spotify's queue. The party keeps that queue clean: when you start a party, and at each song change, the app skips past any songs waiting there that don't belong to the party, such as songs somebody added in Spotify. Spotify has no command to empty the queue, so skipping is the only way, and such a song may be heard for a moment before the right one starts. If very many songs are waiting (about 20 or more), or Spotify's queue can't be read, the app starts each next song itself instead. This works only while the app is running and has a connection. Starting another song or playlist in the Spotify app still replaces the party's song.
 
@@ -250,18 +292,18 @@ If the direct connection can't be made, for example because the fingerprint isn'
 
 **New party:** the party opens right away. Until its auto songs are picked, a **Picking songs…** card in the auto part shows what the app is doing, for example “Loading playlists from Spotify: 1 of 3”.
 
-**Android app in the background:** while a party plays, the Android app shows a notification “DanceHost is running”. It keeps the app working with the screen off or Spotify in front, so it can queue each next song and end the party on time. Tapping it opens the party. It goes away when you pause in the app or the party ends, and after two minutes when Spotify was paused somewhere else. Allow notifications when the app asks, so you can see it. On an iPhone the web app can't run in the background, so the song already in Spotify's queue keeps the music going until you open the app again.
+**Android app in the background:** while a party plays, the Android app shows a notification “DanceHost is running”. It keeps the app working with the screen off or Spotify in front, so it can queue each next song and end the party on time. Tapping it opens the party. It goes away when you pause in the app or the party ends, and after two minutes when Spotify was paused somewhere else. Allow notifications when the app asks, so you can see it. The iPhone app is meant to go on in the background too, but nobody has tested that yet. The web version can't run in the background on a phone: the song already in Spotify's queue keeps the music going until you open it again.
 
-**If Spotify isn't running:** when you press play and Spotify reports no active device, the app uses one that is open but idle. It only does this when Spotify really answers “no device”: if the connection is the problem, you get a connection message instead. In the Android app it also opens Spotify by itself and starts the song once Spotify is ready, which takes a few seconds; then switch back to DanceHost. In the web app on an iPhone, a browser page can't start Spotify in the background, so tap **Open Spotify** in the message, come back and press play again.
+**If Spotify isn't running:** when you press play and Spotify reports no active device, the app uses one that is open but idle. It only does this when Spotify really answers “no device”: if the connection is the problem, you get a connection message instead. The Android and iPhone apps also open Spotify by themselves and start the song once Spotify is ready, which takes a few seconds; then switch back to DanceHost. In the web version on an iPhone, a browser page can't start Spotify in the background, so tap **Open Spotify** in the message, come back and press play again.
 
 ### Ending the party
 
-Choose **End party after X songs** (3 by default). A banner shows how many songs and minutes are left, and you can cancel it at any time. In the song list, a yellow **End of Party** bar follows the last song that will play. If that song hasn't been picked yet, the bar appears as soon as it is. If you leave the party screen, go to **Parties** and tap **Continue** at the top to come back.
+Tap **End** at the top, choose how many more songs to play (3 by default) and tap **End after 3 more songs**. A banner shows how many songs and minutes are left, and you can cancel it at any time. In the song list, a yellow **End of Party** bar follows the last song that will play. If that song hasn't been picked yet, the bar appears as soon as it is. If you leave the party screen, go to **Parties** and tap **Continue** at the top to come back.
 
 <p>
-<img src="guide-images/12.webp" alt="" width="240">
-<img src="guide-images/13.webp" alt="" width="240">
-<img src="guide-images/14.webp" alt="Party list in Detailed view: each auto song shows bpm, playlist tags and artist, then mix and playlist. The player bar has a Tap bpm button" width="240">
+<img src="guide-images/19.webp" alt="Party list with Song details set to Detailed: songs show their tags, auto songs their mix and playlist, and a spread song is marked MANUAL" width="240">
+<img src="guide-images/20.webp" alt="After replacing an auto song: the bar Song replaced with Undo above the player" width="240">
+<img src="guide-images/21.webp" alt="End party: a yellow End of Party bar in the list, and a banner with the songs and minutes left" width="240">
 </p>
 
 <a id="add"></a>
@@ -277,8 +319,8 @@ Tap **Add songs** under the manual list. New songs go to the end of the manual p
 - An `in party` label marks songs that are already in the list. You can still add them.
 
 <p>
-<img src="guide-images/15.webp" alt="Search screen with Spotify results and add buttons" width="240">
-<img src="guide-images/16.webp" alt="Song picker inside a playlist with checkboxes" width="240">
+<img src="guide-images/22.webp" alt="Searching all of Spotify for ella, with add buttons and the label In party" width="240">
+<img src="guide-images/23.webp" alt="Song picker inside a playlist: three songs ticked, numbered in the order they will be added" width="240">
 </p>
 
 <a id="auto"></a>
@@ -295,7 +337,7 @@ Each auto song has quick buttons; tap the song itself for more options.
 - **Spread manual songs** (marked MANUAL) stay where they are when auto songs are replaced or regenerated. ⤒ moves one back to the end of the manual list, and × removes it together with its spot, so nothing takes its place. Starting a party from a plan or saving the plan keeps them where they are.
 
 <p>
-<img src="guide-images/17.webp" alt="Action sheet for an auto song with move, replace and regenerate options" width="240">
+<img src="guide-images/24.webp" alt="Menu of an auto song: tags, Move to manual, Replace this song, Regenerate from here and Play now" width="240">
 </p>
 
 <a id="save"></a>
@@ -312,7 +354,7 @@ Tap **Save** at the top of the party to create a new Spotify playlist of what wa
 - The name comes from a template you set in **Settings**, which can include a date placeholder. You can still change the name when you save.
 
 <p>
-<img src="guide-images/18.webp" alt="Save screen showing 18 saved songs, 2 skipped and 23 never played" width="240">
+<img src="guide-images/25.webp" alt="Save screen: 12 songs saved, 2 under 20 seconds, 20 never played" width="240">
 </p>
 
 <a id="plan"></a>
@@ -341,9 +383,9 @@ In the party list, plans show “Plan” with their play time.
 **Delete a plan or party:** tap its name at the top of the party screen and choose **Delete this plan** (or **Delete this party**), or long-press it on the Parties tab and choose **Delete**. The app asks first. A playlist already saved to Spotify stays there.
 
 <p>
-<img src="guide-images/19.webp" alt="New party with Plan ahead mode and the play time in h:mm with −1h, −30m, +30m and +1h" width="240">
-<img src="guide-images/20.webp" alt="A planned party with its play time card, the song being listened to, the preview player with next at 25%, and save, refill and start buttons" width="240">
-<img src="guide-images/21.webp" alt="Saving the whole planned list to Spotify" width="240">
+<img src="guide-images/26.webp" alt="New plan: name, play time in h:mm with buttons, and the blend, structure or mix for the auto songs" width="240">
+<img src="guide-images/27.webp" alt="A plan with its play time, the blend stretched to 1:30, the song being listened to, and the save, refill and start buttons" width="240">
+<img src="guide-images/28.webp" alt="Saving all 28 songs of the plan as a private playlist" width="240">
 </p>
 
 <a id="bpm"></a>
@@ -366,9 +408,9 @@ Turn on **Try to get song BPM from online sources** in Settings to see an estima
 - **Tap through:** on the playlist screen, tap **▶ Start with the first song** to go through the list song by song, each playing from 25 %. **Use … & next** or **✓ Confirm … & next** saves and moves on, **Skip** goes on without saving, **Stop** ends it. If a song can't be played, a message says why; tap **Try again** once Spotify is open. Tags you tap at the top are saved right away; if you only set tags, **Next ⏭** moves on.
 
 <p>
-<img src="guide-images/22.webp" alt="Tap through on the Tempos screen: the song playing from 25 %, Confirm and next, the tap pad, half and double, Reset taps, Skip, and Use and next lit up on the beat" width="240">
-<img src="guide-images/23.webp" alt="Menu of the song playing in a party: the tempo panel with Confirm 184 and Use 181 lit up on the beat, the tap pad showing 181 bpm, half and double, Reset taps and Cancel" width="240">
-<img src="guide-images/24.webp" alt="Tempo screen for the playlist Lindy Mid: one song open in the tempo panel with From 25%, Confirm, the tap pad, Cancel and Use" width="240">
+<img src="guide-images/29.webp" alt="Tap through: song 1 of 31 with its tags, Confirm and next, the tap pad at 129 bpm, Skip, and Use and next" width="240">
+<img src="guide-images/30.webp" alt="Menu of the song playing in a party: its tags and the tap pad at 130 bpm with half, double, Reset taps and Use" width="240">
+<img src="guide-images/31.webp" alt="Tempo panel for one song of a playlist: From 25%, Confirm 128 and the tap pad" width="240">
 </p>
 
 <a id="settings"></a>
@@ -394,8 +436,9 @@ Everything on the **Settings** tab is stored on this device.
 The app version is shown at the bottom of Settings and on the login page.
 
 <p>
-<img src="guide-images/25.webp" alt="Settings, top: backup playlist, songs planned ahead, queue next song early, playlist name and song details" width="240">
-<img src="guide-images/26.webp" alt="Settings, bottom: song tempo, export and import, read the docs, account and version 0.65" width="240">
+<img src="guide-images/32.webp" alt="Settings, top: backup playlist, songs planned ahead, artist spacing, queue next song early, keep the screen on, playlist name" width="240">
+<img src="guide-images/33.webp" alt="Settings, middle: song details, song tags, song tempo and backup" width="240">
+<img src="guide-images/34.webp" alt="Settings, bottom: export and import, tempos, read the docs, account and version 0.87" width="240">
 </p>
 
 <a id="backup"></a>

@@ -155,7 +155,7 @@ function list(n, indent) {
       else if (isBlock(c)) parts[parts.length - 1] += ' ' + inline(c.children);
       else parts[parts.length - 1] += inline([c]);
     }
-    let item = ' '.repeat(indent) + marker + parts[0].trim();
+    let item = ' '.repeat(indent) + marker + anchor(li) + parts[0].trim();
     for (const part of parts.slice(1)) {
       if (part.list) item += '\n' + part.list;
       else if (part.trim()) item += '\n\n' + pad + part.trim();
@@ -164,6 +164,9 @@ function list(n, indent) {
   }
   return items.join('\n');
 }
+
+/** A link target for an element with an id (GitHub makes none for list items and paragraphs). */
+const anchor = (n) => (n.attrs?.id ? `<a id="${n.attrs.id}"></a>` : '');
 
 function blocks(nodes) {
   const out = [];
@@ -191,6 +194,7 @@ function blocks(nodes) {
         out.push(`## ${inline(n.children).trim()}`);
         break;
       case 'h3':
+        if (n.attrs.id) out.push(anchor(n));
         out.push(`### ${inline(n.children).trim()}`);
         break;
       case 'h4':
@@ -199,7 +203,7 @@ function blocks(nodes) {
         out.push(`#### ${inline(n.children).trim()}`);
         break;
       case 'p':
-        out.push(inline(n.children).trim());
+        out.push(anchor(n) + inline(n.children).trim());
         break;
       case 'ul':
       case 'ol':

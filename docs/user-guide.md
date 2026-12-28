@@ -4,7 +4,7 @@
 
 DanceHost plays music from your Spotify account. You pick the songs that matter, and the app fills the rest of the night from your playlists, following your own mix rules, and can pick only songs with the tags you choose.
 
-This guide takes about five minutes. The pictures show the web version with made-up playlists; the Android app looks the same. This guide is for version 0.87.
+This guide takes about five minutes. The pictures show the web version with made-up playlists; the Android app looks the same. This guide is for version 0.88.
 
 <p>
 <img src="guide-images/01.webp" alt="Parties tab: the running party at the top with Continue, below it the list of parties" width="240">
@@ -428,7 +428,7 @@ Everything on the **Settings** tab is stored on this device.
 - **Song details:** **Compact** shows a small mix label on auto songs. **Detailed** shows the song's tags between the bpm and the artist, and a line with the mix and the playlist. The switches below choose whether to show the playlist, the mix filters (bpm range and song tags) and the song tags. The mix filters are off by default.
 - **Try to get song BPM from online sources:** looks up tempos and shows them before the artist. Needed for bpm filters in mixes. Your own corrections always win.
 - **Song tags:** the tag list, the same as at the bottom of the Playlists tab: add a tag, or tap one to rename or delete it.
-- **Backup › Export setup / Import setup:** saves everything (settings, mixes, structures, blends, song tags, all parties and plans, all song tempos, songs skipped in Find new songs) as one file, or loads such a file. See “Back up or move your setup” below.
+- **Backup › Export setup / Import setup:** saves everything (settings, mixes, structures, blends, song tags, all parties and plans, all song tempos, songs skipped in Find new songs, answers in Duplicate songs) as one file, or loads such a file. See “Back up or move your setup” below.
 - **Song tempos › Export tempos / Import tempos:** shares the tempos you set, tapped or confirmed as a separate file; importing adds them to yours.
 - **Help › Read the docs:** opens this guide, also without internet.
 - **Account:** shows who is logged in, how many playlists you own, and the Client ID in use. **Log out** signs you out; your tags, mixes, structures and parties stay on the device. To use a different Spotify app, log out and tap **Change Spotify app setup** on the login page.
@@ -445,12 +445,22 @@ The app version is shown at the bottom of Settings and on the login page.
 
 ## Back up or move your setup
 
-In **Settings**, **Export setup** saves everything as one JSON file: your settings, mixes, structures, blends, song tags, all past and current parties and plans, all song tempos (also the ones found online), and the songs you skipped in Find new songs. On another device, after reinstalling, or when moving to a new web address, use **Import setup** to load that file. This is also the easy way to build your mixes on a computer and then use them on your phone.
+In **Settings**, **Export setup** saves everything as one JSON file: your settings, mixes, structures, blends, song tags, all past and current parties and plans, all song tempos (also the ones found online), the songs you skipped in Find new songs, and your answers in Duplicate songs. Only your Spotify login stays out: you log in again. On another device, after reinstalling, or when moving to a new web address, use **Import setup** to load that file. This is also the easy way to build your mixes on a computer and then use them on your phone.
 
-Import replaces the settings, mixes, structures, blends and song tags on the device (a file from a version before 0.81 has no song tags and leaves yours as they are; its old playlist tags are not used). Parties, tempos and skipped songs from the file are added to the ones already there: a party that exists on both keeps its newer version (the party open right now and the one that plays are never replaced), and tempos you set, tapped or confirmed on this device keep your value. A popup then shows how many parties and tempos were added. Files from older versions without parties or tempos still load.
+Import replaces the settings, mixes, structures, blends and song tags on the device (a file from a version before 0.81 has no song tags and leaves yours as they are; its old playlist tags are not used). Everything else in the file is added to what is already there: a party that exists on both keeps its newer version (the party open right now and the one that plays are never replaced), and tempos you set, tapped or confirmed and answers you gave in Duplicate songs on this device stay as they are. A popup then shows how many parties and tempos were added. Files from older versions without parties or tempos still load.
+
+### Lost or new phone
+
+From version 0.88 on, everything in the export is also part of your phone's own backup, if that is switched on.
+
+- **Android:** switch on Google's backup in the phone's settings (search them for “backup”). It runs about once a day, when the phone is idle and on Wi-Fi. On the new phone, use the same Google account and install DanceHost again: your data should be back when you first open it. A direct copy from the old phone to the new one should bring it too.
+- **iPhone:** switch on **Settings › your name › iCloud › iCloud Backup**. Nobody has tested this with DanceHost yet, and an app installed with Sideloadly or AltStore may not get its data back.
+- **Web version:** its data is only in this browser and in no backup. Use **Export setup**.
+
+Then log in to Spotify again if the app asks. Don't rely on the phone's backup alone, because DanceHost doesn't come from an app store. **Export setup** is the safe way: save a file now and then, and always before you change phones, and keep it somewhere else, for example in Google Drive or iCloud Drive.
 
 **Share song tempos:** tempos have their own export and import, under **Settings › Song tempos**. **Export tempos** first tells you how many tempos it will save (OK or Cancel), then saves the tempos you set, tapped or confirmed (with their “confirmed” mark) as a separate file; tempos the app only found online are left out. **Import tempos** loads a friend's file and adds the tempos to yours: a song whose tempo you already set, tapped or confirmed keeps your value. Afterwards a popup shows how many tempos were read from the file, how many were skipped because you already set them, and how many were imported. Your settings, mixes and structures are not touched. (A setup export also contains all tempos; this separate file is for sharing only the ones you set.)
 
 ---
 
-*DanceHost user guide, version 0.87. Spotify is a trademark of Spotify AB, and this app isn't made or endorsed by Spotify.*
+*DanceHost user guide, version 0.88. Spotify is a trademark of Spotify AB, and this app isn't made or endorsed by Spotify.*

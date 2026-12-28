@@ -3,10 +3,11 @@ import { clientId, isCustomClientId } from '../lib/auth';
 import { Platform } from 'react-native';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { renameTagInExpr } from '../engine/filterExpr';
+import { mergeDuplicateChoices, type Answers } from '../engine/duplicates';
 import { mergeNewSongs, NO_NEW_SONGS, type NewSongsState } from '../engine/newSongs';
 import { renameTag, tagsOf as tagsOfSong, withTag, type SongTags } from '../engine/songTags';
 import type { Blend, Ruleset, Structure, Track } from '../engine/types';
-import { isSpotifyMade, SpotifyError, type PlaylistInfo } from '../lib/spotify';
+import { isSpotifyMade, SpotifyError, type LastChosen, type PlaylistInfo } from '../lib/spotify';
 import { KEYS, readJSON, setJSON } from '../lib/storage';
 import { restoreItems, restoreKeys, restoreSongTags, restoreWords } from '../engine/restore';
 import { useAuth } from './auth';
@@ -114,10 +115,19 @@ export interface DataValue {
   /** Find new songs: songs skipped and unfinished rounds. */
   newSongs: NewSongsState;
   updateNewSongs: (updater: (prev: NewSongsState) => NewSongsState) => void;
+  /** Find new songs: the playlists chosen last. */
+  newSongsLast: LastChosen;
+  updateNewSongsLast: (updater: (prev: LastChosen) => LastChosen) => void;
 
-  /** Settings, rulesets, structures, blends and song tags, for an export file. */
+  /** Duplicate songs: the user's answers, and the playlists left out of the check. */
+  dupAnswers: Answers;
+  updateDupAnswers: (updater: (prev: Answers) => Answers) => void;
+  dupSkip: string[];
+  updateDupSkip: (updater: (prev: string[]) => string[]) => void;
+
+  /** Everything here that the user made or chose, for an export file (parties and tempos are added by the caller). */
   exportBackup: () => Backup;
-  /** Replaces settings, rulesets, structures, blends and song tags with those from an export file, and adds its skipped songs. Returns its undo. */
+  /** Replaces settings, rulesets, structures, blends and song tags with those from an export file, and adds its skipped songs and duplicate answers. Returns its undo. */
   importBackup: (b: Backup) => () => void;
 
   /** Songs of a playlist, loaded once per app session (again after clearPools or a refresh of the playlists). */
@@ -156,6 +166,8 @@ function dropTarget(blends: Blend[], kind: 'ruleset' | 'structure', id: string):
  * iOS the direct connection to Spotify only lasts while the app is in front.
  */
 export const SCREEN_ON_DEFAULT = Platform.OS !== 'android';
+
+const NOTHING_CHOSEN: LastChosen = { source: null, targetId: null };
 
 export const DataContext = createContext<DataValue | null>(null);
 
@@ -228,6 +240,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const settings = useMemo(() => ({ ...DEFAULT_SETTINGS, ...storedSettings }), [storedSettings]);
   const [playlists, setPlaylists] = usePersisted<PlaylistInfo[]>(KEYS.playlistCache, [], onLoaded);
   const [newSongs, updateNewSongs] = usePersisted<NewSongsState>(KEYS.newSongs, NO_NEW_SONGS, onLoaded);
+  const [newSongsLast, updateNewSongsLast] = usePersisted<LastChosen>(KEYS.newSongsLast, NOTHING_CHOSEN, onLoaded);
+  const [dupAnswers, updateDupAnswers] = usePersisted<Answers>(KEYS.dupAnswers, {}, onLoaded);
+  const [dupSkip, updateDupSkip] = usePersisted<string[]>(KEYS.dupSkip, [], onLoaded);
   const [playlistsLoading, setPlaylistsLoading] = useState(false);
   const [playlistsError, setPlaylistsError] = useState<string | null>(null);
   const [playlistsErrorStatus, setPlaylistsErrorStatus] = useState<number | null>(null);
@@ -325,7 +340,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     ]);
 
   const value: DataValue = {
-    loaded: loadCount >= 8,
+    loaded: loadCount >= 11,
     playlists,
     playlistsLoading,
     playlistsError,
@@ -411,6 +426,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
     newSongs,
     updateNewSongs,
+    newSongsLast,
+    updateNewSongsLast,
+    dupAnswers,
+    updateDupAnswers,
+    dupSkip,
+    updateDupSkip,
 
     exportBackup: () => ({
       app: 'spotifyparty',
@@ -424,6 +445,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       songTags,
       tagCatalog,
       newSongs,
+      newSongsLast,
+      duplicates: { answers: dupAnswers, skipped: dupSkip },
       clientId: isCustomClientId() ? clientId() : null,
     }),
     importBackup: (b) => {
@@ -446,6 +469,31 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
             (now, before, after) => (now === after ? before : now),
           ),
         );
+      if (b.newSongsLast) {
+        const { source, targetId } = b.newSongsLast;
+        undos.push(
+          changeWithUndo(
+            updateNewSongsLast,
+            (prev) => ({ source: prev.source ?? source, targetId: prev.targetId ?? targetId }),
+            (now, before, after) => (now === after ? before : now),
+          ),
+        );
+      }
+      if (b.duplicates) {
+        const theirs = b.duplicates;
+        undos.push(
+          changeWithUndo(
+            updateDupAnswers,
+            (prev) => mergeDuplicateChoices({ answers: prev, skipped: [] }, theirs).answers,
+            restoreKeys,
+          ),
+          changeWithUndo(
+            updateDupSkip,
+            (prev) => mergeDuplicateChoices({ answers: {}, skipped: prev }, theirs).skipped,
+            restoreWords,
+          ),
+        );
+      }
       return all(undos);
     },
 

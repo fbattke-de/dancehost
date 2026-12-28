@@ -194,9 +194,14 @@ a change in the dev server.
 ## Settings backup
 
 Settings › Backup › Export setup saves everything as one JSON file: settings, mixes, structures, blends, song tags,
-song tempos, and all parties and plans (and a custom Client ID, if set). On the web it is a download, on phones it
+song tempos, all parties and plans, songs skipped in Find new songs, and answers in Duplicate songs (and a custom
+Client ID, if set). On the web it is a download, on phones it
 opens the share sheet. Import setup loads such a file on another device: it replaces the settings, mixes, structures,
-blends and song tags there, and adds the parties, plans and tempos to the existing ones.
+blends and song tags there, and adds everything else to what is already there.
+
+The same data is part of the phone's own backup (`plugins/withPhoneBackup.js`): Google's on Android, also when copying
+to a new phone, and Apple's on iOS (untested). On Android, the Spotify login stays out. A new stored value belongs in
+the export as well; `test/undo.test.tsx` fails until it is either exported or listed as left out.
 
 ## Code layout
 

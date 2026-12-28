@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { findDuplicates, withAnswer, withoutCopies, type Answers, type SongList } from './duplicates';
+import {
+  findDuplicates,
+  mergeDuplicateChoices,
+  withAnswer,
+  withoutCopies,
+  type Answers,
+  type SongList,
+} from './duplicates';
 import type { Track } from './types';
 
 const tr = (id: string, name: string, artist: string, sec: number, isrc?: string): Track => ({
@@ -82,4 +89,30 @@ test('removing copies leaves the kept song in the playlist once', () => {
     ['1', '4'],
   );
   assert.equal(b.tracks.length, 1);
+});
+
+test('export files: answers and playlists left out are read, damaged parts left out, merged with what is here', async () => {
+  const { parseBackup } = await import('../lib/backup');
+  const file = (more: object) =>
+    parseBackup(JSON.stringify({ app: 'spotifyparty', version: 1, rulesets: [], structures: [], ...more }));
+  const old = file({});
+  assert.deepEqual([old.duplicates, old.newSongsLast], [undefined, undefined], 'files from before 0.88');
+  const mine = { answers: { 'a|b': 'same' as const, 'c|d': 'different' as const }, skipped: ['p'] };
+  assert.deepEqual(file({ duplicates: mine }).duplicates, mine);
+  const bad = file({ duplicates: { answers: { 'a|b': 'maybe', x: 'same', 'c|d': 'same' }, skipped: ['p', 5, ''] } });
+  assert.deepEqual(bad.duplicates, { answers: { 'c|d': 'same' }, skipped: ['p'] });
+  assert.deepEqual(file({ duplicates: { answers: [], skipped: 'p' } }).duplicates, { answers: {}, skipped: [] });
+  assert.deepEqual(
+    mergeDuplicateChoices(mine, { answers: { 'a|b': 'different', 'e|f': 'same' }, skipped: ['q', 'p'] }),
+    {
+      answers: { 'a|b': 'same', 'c|d': 'different', 'e|f': 'same' },
+      skipped: ['p', 'q'],
+    },
+  );
+  const source = { id: 's', name: 'S', ownerId: 'o', ownerName: 'O', trackCount: 3 };
+  assert.deepEqual(file({ newSongsLast: { source, targetId: 't' } }).newSongsLast, { source, targetId: 't' });
+  assert.deepEqual(file({ newSongsLast: { source: { id: 's' }, targetId: 5 } }).newSongsLast, {
+    source: null,
+    targetId: null,
+  });
 });

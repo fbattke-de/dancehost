@@ -4,7 +4,8 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { FilterEditor } from '../src/components/FilterEditor';
 import { exprText } from '../src/engine/filterExpr';
 import type { Ruleset, RulesetEntry, Track } from '../src/engine/types';
-import { bpmOf, importAllBpm, isManualBpm, setBpm } from '../src/lib/bpm';
+import { parseBackup } from '../src/lib/backup';
+import { bpmOf, exportAllBpm, importAllBpm, isManualBpm, manualBpmAt, setBpm } from '../src/lib/bpm';
 import { KEYS } from '../src/lib/storage';
 import { AuthContext } from '../src/state/auth';
 import { DataProvider, useData, type DataValue } from '../src/state/data';
@@ -202,6 +203,78 @@ test('removing the backup playlist and importing a setup can be undone', async (
   assert.equal(data.settings.backupPlaylistId, null);
   await go(back);
   assert.equal(setup(), before);
+});
+
+test('everything the user made is in the export, and comes back on a new phone', async () => {
+  const source = { id: 's', name: 'S', ownerId: 'o', ownerName: 'O', trackCount: 3 };
+  const open = {
+    at: 5,
+    done: 1,
+    place: null,
+    putBack: [],
+    open: [{ what: 'copy' as const, track: track('n') }],
+    carried: [],
+  };
+  await start();
+  await go(() => {
+    data.saveRuleset(mix('a'));
+    data.saveStructure({ id: 's', name: 'S', steps: [step('a')] });
+    data.saveBlend({ id: 'b', name: 'B', keys: [key('structure', 's')] });
+    data.setSongTag([track('t')], 'slow', true);
+    data.addTagToCatalog('mine');
+    data.updateSettings({ lookahead: 7 });
+    data.updateNewSongs(() => ({ skips: { t: ['k'] }, pairs: { 's>t': open } }));
+    data.updateNewSongsLast(() => ({ source, targetId: 't' }));
+    data.updateDupAnswers(() => ({ 'a|b': 'different' }));
+    data.updateDupSkip(() => ['p']);
+  });
+  await setBpm('dated', 120);
+  const set = manualBpmAt('dated')!;
+  const file = JSON.stringify({ ...data.exportBackup(), tempos: { dated2: (await exportAllBpm()).dated } });
+  // Each stored value is in the file, or is known to stay out of it.
+  const notExported = [KEYS.token, KEYS.activeParty, KEYS.liveParty, KEYS.dupSummary, KEYS.playlistCache, KEYS.parties];
+  const exported: string[] = [
+    KEYS.clientId,
+    KEYS.tagCatalog,
+    KEYS.songTags,
+    KEYS.rulesets,
+    KEYS.structures,
+    KEYS.blends,
+  ];
+  exported.push(KEYS.settings, KEYS.newSongs, KEYS.newSongsLast, KEYS.dupAnswers, KEYS.dupSkip);
+  assert.deepEqual(new Set([...notExported, ...exported]), new Set(Object.values(KEYS)), 'a new stored value');
+  const all = () => ({ ...data.exportBackup(), exportedAt: '' });
+  const before = all();
+
+  await act(async () => ui.unmount());
+  resetDevice();
+  await start();
+  const empty = all();
+  let back = () => {};
+  await go(async () => {
+    const b = parseBackup(file);
+    back = data.importBackup(b);
+    await importAllBpm(b.tempos!);
+  });
+  assert.deepEqual(all(), before);
+  assert.equal(manualBpmAt('dated2'), set, 'with its date');
+  await go(back);
+  assert.deepEqual(all(), empty);
+
+  // Answers given and playlists chosen here win.
+  await go(() => {
+    data.updateDupAnswers(() => ({ 'a|b': 'same', 'x|y': 'same' }));
+    data.updateDupSkip(() => ['q']);
+    data.updateNewSongsLast(() => ({ source: null, targetId: 'here' }));
+  });
+  await go(() => {
+    back = data.importBackup(parseBackup(file));
+  });
+  assert.deepEqual(data.dupAnswers, { 'a|b': 'same', 'x|y': 'same' });
+  assert.deepEqual(data.dupSkip, ['q', 'p']);
+  assert.deepEqual(data.newSongsLast, { source, targetId: 'here' });
+  await go(back);
+  assert.deepEqual([data.dupSkip, data.newSongsLast.source], [['q'], null]);
 });
 
 test('a tempo goes back to the one before, unless it was set again', async () => {

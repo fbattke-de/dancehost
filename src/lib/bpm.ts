@@ -263,8 +263,11 @@ export function isConfirmedBpm(trackId: string): boolean {
 /** A tempo the user set, tapped or confirmed, as written to an export file. */
 export type SharedBpm = { bpm: number; confirmed?: boolean };
 
-/** A known tempo as written to a setup export: online: found online, not set or confirmed by the user. */
-export type StoredBpm = { bpm: number; confirmed?: boolean; online?: boolean };
+/**
+ * A known tempo as written to a setup export. online: found online, not set or confirmed by the user;
+ * at: when the user set or confirmed it (missing in files from before 0.88).
+ */
+export type StoredBpm = { bpm: number; confirmed?: boolean; online?: boolean; at?: number };
 
 /** Every known tempo (set, tapped, confirmed or found online), by Spotify track id. */
 export async function exportAllBpm(): Promise<Record<string, StoredBpm>> {
@@ -273,9 +276,7 @@ export async function exportAllBpm(): Promise<Record<string, StoredBpm>> {
   for (const [id, e] of cache) {
     if (e.bpm == null) continue;
     out[id] = e.manual
-      ? e.confirmed
-        ? { bpm: e.bpm, confirmed: true }
-        : { bpm: e.bpm }
+      ? { bpm: e.bpm, ...(e.confirmed ? { confirmed: true } : {}), at: e.at }
       : { bpm: e.bpm, online: true };
   }
   return out;
@@ -288,13 +289,13 @@ export type BpmImport = { added: number; kept: number; undo: () => void };
  * a friend's (see importManualBpm); tempos found online only fill songs without any tempo here.
  */
 export async function importAllBpm(entries: Record<string, StoredBpm>): Promise<BpmImport> {
-  const manual: Record<string, SharedBpm> = {};
+  const manual: Record<string, SharedBpm & { at?: number }> = {};
   const online = new Map<string, Entry>();
   let kept = 0;
   await load();
   for (const [id, v] of Object.entries(entries)) {
     if (!v.online) {
-      manual[id] = v.confirmed ? { bpm: v.bpm, confirmed: true } : { bpm: v.bpm };
+      manual[id] = v;
       continue;
     }
     if (cache.get(id)?.bpm != null) {
@@ -330,7 +331,7 @@ export async function exportManualBpm(): Promise<Record<string, SharedBpm>> {
  * tapped or confirmed here are kept; songs with no tempo or only an online one take the file's
  * value. Returns how many were added and how many were kept.
  */
-export async function importManualBpm(entries: Record<string, SharedBpm>): Promise<BpmImport> {
+export async function importManualBpm(entries: Record<string, SharedBpm & { at?: number }>): Promise<BpmImport> {
   await load();
   const added = new Map<string, Entry>();
   let kept = 0;
@@ -342,7 +343,8 @@ export async function importManualBpm(entries: Record<string, SharedBpm>): Promi
     }
     added.set(id, {
       bpm: Math.round(v.bpm),
-      at: Date.now(),
+      // Never later than now, so that a phone with a wrong date can't put a song on top for good.
+      at: Math.min(v.at ?? Date.now(), Date.now()),
       manual: true,
       ...(v.confirmed ? { confirmed: true } : {}),
     });

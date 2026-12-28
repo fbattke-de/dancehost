@@ -73,7 +73,8 @@ export function redirectUri(): string {
 }
 
 export async function loadToken(): Promise<TokenSet | null> {
-  const raw = await getSecret(KEYS.token);
+  // Not readable, for example after the app's data was restored on another phone: log in again.
+  const raw = await getSecret(KEYS.token).catch(() => null);
   if (!raw) return null;
   try {
     return JSON.parse(raw) as TokenSet;

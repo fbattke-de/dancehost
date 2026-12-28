@@ -12,6 +12,12 @@ export interface PlaylistInfo {
   collaborative?: boolean;
 }
 
+/** The two playlists chosen last in Find new songs. The source may be somebody else's, so all of it is kept. */
+export interface LastChosen {
+  source: PlaylistInfo | null;
+  targetId: string | null;
+}
+
 export interface Device {
   id: string;
   name: string;

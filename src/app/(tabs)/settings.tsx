@@ -210,9 +210,10 @@ export default function SettingsScreen() {
         <View style={styles.card}>
           <Text style={styles.muted}>
             Export saves everything as one JSON file: settings, mixes, structures, blends, song tags, all parties and
-            plans, all song tempos, and the songs you skipped in Find new songs. Import replaces the settings, mixes,
-            structures, blends and song tags on this device. Parties, tempos and skipped songs from the file are added:
-            a party that is on both keeps its newer version, and tempos you set, tapped or confirmed here are kept.
+            plans, all song tempos, the songs you skipped in Find new songs, and your answers in Duplicate songs. Import
+            replaces the settings, mixes, structures, blends and song tags on this device. Everything else in the file
+            is added: a party that is on both keeps its newer version, and tempos you set, tapped or confirmed and
+            answers you gave here are kept.
           </Text>
           <View style={styles.row}>
             <Button

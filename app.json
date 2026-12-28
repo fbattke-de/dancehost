@@ -2,7 +2,7 @@
   "expo": {
     "name": "DanceHost",
     "slug": "spotifyparty",
-    "version": "0.87",
+    "version": "0.88",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -39,8 +39,14 @@
     "plugins": [
       "expo-router",
       "expo-web-browser",
-      "expo-secure-store",
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": false
+        }
+      ],
       "expo-sharing",
+      "./plugins/withPhoneBackup",
       "./plugins/withPartyForegroundService",
       "./plugins/withSpotifyAppRemote"
     ],

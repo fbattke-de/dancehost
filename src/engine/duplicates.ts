@@ -166,6 +166,31 @@ export function withAnswer(answers: Answers, a: Version[], b: Version[], answer:
   return out;
 }
 
+/** What the user decided about duplicates: the answers, and the playlists left out of the check. */
+export interface DuplicateChoices {
+  answers: Answers;
+  skipped: string[];
+}
+
+/** Adds the choices from an export file to the ones here. A pair answered on both keeps the answer from here. */
+export function mergeDuplicateChoices(mine: DuplicateChoices, theirs: DuplicateChoices): DuplicateChoices {
+  return {
+    answers: { ...theirs.answers, ...mine.answers },
+    skipped: [...new Set([...mine.skipped, ...theirs.skipped])],
+  };
+}
+
+/** What an export file says about duplicates, without anything damaged. undefined: nothing in it. */
+export function parseDuplicateChoices(v: unknown): DuplicateChoices | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const { answers, skipped } = v as { answers?: unknown; skipped?: unknown };
+  const pairs = answers && typeof answers === 'object' && !Array.isArray(answers) ? Object.entries(answers) : [];
+  return {
+    answers: Object.fromEntries(pairs.filter(([k, a]) => k.includes('|') && (a === 'same' || a === 'different'))),
+    skipped: Array.isArray(skipped) ? skipped.filter((id): id is string => typeof id === 'string' && !!id) : [],
+  };
+}
+
 /** The lists after songs were removed from a playlist; keepId: stays in it once. */
 export function withoutCopies(lists: SongList[], playlistId: string, removeIds: string[], keepId?: string): SongList[] {
   return lists.map((l) => {

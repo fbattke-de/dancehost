@@ -1,6 +1,8 @@
+import { parseDuplicateChoices, type DuplicateChoices } from '../engine/duplicates';
 import { parseNewSongs, type NewSongsState } from '../engine/newSongs';
 import type { Blend, PartyItem, PartyState, Ruleset, Structure } from '../engine/types';
 import type { SharedBpm, StoredBpm } from './bpm';
+import type { LastChosen, PlaylistInfo } from './spotify';
 
 /** Everything the app's setup consists of, as stored in an export file. */
 export interface Backup {
@@ -24,6 +26,10 @@ export interface Backup {
   tempos?: Record<string, StoredBpm>;
   /** Find new songs: songs skipped and unfinished rounds. Missing in files from before 0.87. */
   newSongs?: NewSongsState;
+  /** Find new songs: the playlists chosen last. Missing in files from before 0.88. */
+  newSongsLast?: LastChosen;
+  /** Duplicate songs: answers and playlists left out. Missing in files from before 0.88. */
+  duplicates?: DuplicateChoices;
 }
 
 /** Merges parties from a file into the ones on the device (see mergeParties). */
@@ -53,6 +59,19 @@ export function mergeParties(mine: PartyState[], theirs: PartyState[], keep: (st
   }
   const parties = [...byId.values()].sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt));
   return { parties, added, updated };
+}
+
+function parseLastChosen(v: unknown): LastChosen | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const { source, targetId } = v as { source?: Partial<PlaylistInfo> | null; targetId?: unknown };
+  const isText = (x: unknown): x is string => typeof x === 'string';
+  const ok = !!source && [source.id, source.name, source.ownerId, source.ownerName].every(isText);
+  return {
+    source: ok
+      ? ({ ...source, trackCount: Number.isFinite(source.trackCount) ? source.trackCount : 0 } as PlaylistInfo)
+      : null,
+    targetId: isText(targetId) && targetId ? targetId : null,
+  };
 }
 
 export function backupFileName(date = new Date()): string {
@@ -143,7 +162,12 @@ export function parseBackup(text: string): Backup {
   if (b.tempos && typeof b.tempos === 'object') {
     for (const [k, v] of Object.entries(b.tempos)) {
       if (!v || typeof v !== 'object' || typeof v.bpm !== 'number' || !(v.bpm >= 20 && v.bpm <= 400)) continue;
-      tempos[k] = { bpm: v.bpm, ...(v.confirmed ? { confirmed: true } : {}), ...(v.online ? { online: true } : {}) };
+      tempos[k] = {
+        bpm: v.bpm,
+        ...(v.confirmed ? { confirmed: true } : {}),
+        ...(v.online ? { online: true } : {}),
+        ...(isNumber(v.at) && v.at > 0 ? { at: v.at } : {}),
+      };
     }
   }
   return {
@@ -161,6 +185,8 @@ export function parseBackup(text: string): Backup {
     parties: cleanParties,
     tempos,
     newSongs: parseNewSongs(b.newSongs),
+    newSongsLast: parseLastChosen(b.newSongsLast),
+    duplicates: parseDuplicateChoices(b.duplicates),
   };
 }
 

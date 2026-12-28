@@ -21,16 +21,9 @@ import {
 } from '../engine/newSongs';
 import type { Track } from '../engine/types';
 import { isSpotifyMade, SpotifyError, type PlaylistInfo } from '../lib/spotify';
-import { KEYS } from '../lib/storage';
 import { useAuth } from './auth';
-import { useData, usePersisted } from './data';
+import { useData } from './data';
 import { dismissUndo, offerUndo } from './undo';
-
-/** The playlists chosen last. The source may be somebody else's, so all of it is kept. */
-interface Last {
-  source: PlaylistInfo | null;
-  targetId: string | null;
-}
 
 /** What the last "End & add" did. */
 export interface RoundResult {
@@ -76,7 +69,6 @@ interface NewSongsValue {
 }
 
 const Context = createContext<NewSongsValue | null>(null);
-const noop = () => undefined;
 /** Playlists read this long ago are read again when the screen opens. */
 const FRESH_MS = 60_000;
 
@@ -88,8 +80,7 @@ const SPOTIFY_MADE =
 export function NewSongsProvider({ children }: { children: React.ReactNode }) {
   const { client } = useAuth();
   const data = useData();
-  const { newSongs: state, updateNewSongs: update } = data;
-  const [last, setLast] = usePersisted<Last>(KEYS.newSongsLast, { source: null, targetId: null }, noop);
+  const { newSongs: state, updateNewSongs: update, newSongsLast: last, updateNewSongsLast: setLast } = data;
   const [rows, setRows] = useState<Record<string, { list: PlaylistRow[]; at: number }>>({});
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);

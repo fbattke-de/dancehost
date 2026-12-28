@@ -48,8 +48,7 @@ const noop = () => undefined;
 export function DuplicatesProvider({ children }: { children: React.ReactNode }) {
   const { client } = useAuth();
   const data = useData();
-  const [answers, setAnswers] = usePersisted<Answers>(KEYS.dupAnswers, {}, noop);
-  const [skipped, setSkip] = usePersisted<string[]>(KEYS.dupSkip, [], noop);
+  const { dupAnswers: answers, updateDupAnswers: setAnswers, dupSkip: skipped, updateDupSkip: setSkip } = data;
   const [summary, setSummary] = usePersisted<Summary | null>(KEYS.dupSummary, null, noop);
   const [scan, setScan] = useState<{ at: number; lists: SongList[] } | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);

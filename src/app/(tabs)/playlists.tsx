@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { AccessHelp } from '../../components/AccessHelp';
 import React, { useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
+import { useFieldInView } from '../../components/Keyboard';
 import { ManageTags } from '../../components/ManageTags';
 import { Banner, Chip, colors, Field, styles } from '../../components/ui';
 import { UndoBar } from '../../components/UndoBar';
@@ -11,6 +12,7 @@ import { useDuplicates } from '../../state/duplicates';
 export default function PlaylistsScreen() {
   const data = useData();
   const { summary } = useDuplicates();
+  const inView = useFieldInView();
   const [query, setQuery] = useState('');
   const [onlyMine, setOnlyMine] = useState(true);
   const [sort, setSort] = useState<'size' | 'added' | 'title'>('size');
@@ -68,6 +70,20 @@ export default function PlaylistsScreen() {
       {addedLoading ? <Text style={styles.muted}>Looking up when songs were last added…</Text> : null}
       <Pressable
         accessibilityRole="button"
+        onPress={() => router.push('/new-songs')}
+        style={({ pressed }) => [
+          styles.card,
+          { borderWidth: 1, borderColor: colors.border, gap: 2, opacity: pressed ? 0.7 : 1 },
+        ]}
+      >
+        <View style={styles.row}>
+          <Text style={[styles.text, { flex: 1, fontWeight: '600' }]}>Find new songs</Text>
+          <Text style={styles.muted}>›</Text>
+        </View>
+        <Text style={styles.muted}>Listen through another playlist and add what you don’t have yet.</Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
         onPress={() => router.push('/duplicates')}
         style={({ pressed }) => [
           styles.card,
@@ -96,6 +112,7 @@ export default function PlaylistsScreen() {
   return (
     <View style={styles.screen}>
       <FlatList
+        {...inView}
         contentContainerStyle={styles.content}
         data={list}
         keyExtractor={(p) => p.id}

@@ -2,7 +2,8 @@ import { numberedName } from '../../engine/names';
 import { newKey } from '../../engine/party';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import React from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
+import { FormScroll } from '../../components/Keyboard';
 import { Button, Chip, colors, confirm, Field, IconButton, styles } from '../../components/ui';
 import { useLeaveGuard } from '../../components/LeaveGuard';
 import { whenLoaded } from '../../components/whenLoaded';
@@ -43,7 +44,7 @@ function StructureEditor() {
 
   return (
     <View style={styles.screen}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <FormScroll contentContainerStyle={styles.content}>
         <Stack.Screen options={{ title: existing ? 'Edit structure' : 'New structure' }} />
         <Field value={draft.name} onChangeText={rename} placeholder="Structure name" />
         <Text style={styles.muted}>
@@ -159,7 +160,7 @@ function StructureEditor() {
             }}
           />
         ) : null}
-      </ScrollView>
+      </FormScroll>
       <UndoBar />
       {guard.question}
     </View>

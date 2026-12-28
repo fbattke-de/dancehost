@@ -100,5 +100,9 @@ export const KEYS = {
   dupSkip: 'spotifyparty.dupSkip.v1',
   /** How many duplicates the last check found. */
   dupSummary: 'spotifyparty.dupSummary.v1',
+  /** Find new songs: songs skipped, and where the user stopped (see engine/newSongs). */
+  newSongs: 'spotifyparty.newSongs.v1',
+  /** Find new songs: the playlists chosen last. */
+  newSongsLast: 'spotifyparty.newSongsLast.v1',
   playlistCache: 'spotifyparty.playlists.v1',
 } as const;

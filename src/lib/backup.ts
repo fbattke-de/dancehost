@@ -1,3 +1,4 @@
+import { parseNewSongs, type NewSongsState } from '../engine/newSongs';
 import type { Blend, PartyItem, PartyState, Ruleset, Structure } from '../engine/types';
 import type { SharedBpm, StoredBpm } from './bpm';
 
@@ -21,6 +22,8 @@ export interface Backup {
   parties?: PartyState[];
   /** All known song tempos, by Spotify track id. Missing in files from before 0.8. */
   tempos?: Record<string, StoredBpm>;
+  /** Find new songs: songs skipped and unfinished rounds. Missing in files from before 0.87. */
+  newSongs?: NewSongsState;
 }
 
 /** Merges parties from a file into the ones on the device (see mergeParties). */
@@ -157,6 +160,7 @@ export function parseBackup(text: string): Backup {
     songTags,
     parties: cleanParties,
     tempos,
+    newSongs: parseNewSongs(b.newSongs),
   };
 }
 

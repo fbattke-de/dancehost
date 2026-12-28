@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { FlatList, Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { Sheet } from '../components/Sheet';
 import { Banner, Button, Chip, colors, confirm, Loading, notify, styles } from '../components/ui';
@@ -7,7 +7,7 @@ import { formatMs } from '../lib/format';
 import { useData } from '../state/data';
 import { useDuplicates } from '../state/duplicates';
 import { UndoBar } from '../components/UndoBar';
-import { useParty } from '../state/party';
+import { useListen, type Listen } from '../components/useListen';
 
 type Tab = 'inside' | 'across' | 'unsure';
 type Row =
@@ -32,33 +32,6 @@ const WHY: Record<Recording['by'], string> = {
   title: 'Same title and length',
   answer: 'Same, you said',
 };
-
-/** ▶ starts a song from 25 %, ⏸ pauses it. Leaving the screen pauses what was started here. */
-function useListen() {
-  const party = useParty();
-  const pb = party.playback;
-  const started = useRef<string | null>(null);
-  const playing = pb?.isPlaying ? (pb.trackUri ?? null) : null;
-  const leave = useRef({ playing, pause: party.pause });
-  useEffect(() => {
-    leave.current = { playing, pause: party.pause };
-  });
-  useEffect(
-    () => () => {
-      if (started.current && started.current === leave.current.playing) void leave.current.pause();
-    },
-    [],
-  );
-  return {
-    playing,
-    toggle: ({ track }: Version) => {
-      if (playing === track.uri) return void party.pause();
-      started.current = track.uri;
-      void party.playTrackAt(track.uri, Math.round(track.durationMs * 0.25));
-    },
-  };
-}
-type Listen = ReturnType<typeof useListen>;
 
 function Copy({
   version,
@@ -131,7 +104,12 @@ export default function DuplicatesScreen() {
   const dup = useDuplicates();
   const listen = useListen();
   const [tab, setTab] = useState<Tab>('inside');
-  const [open, setOpen] = useState<Open | null>(null);
+  const [open, setShown] = useState<Open | null>(null);
+  /** Opens or closes the sheet of a song. A message about another song goes. */
+  const setOpen = (o: Open | null) => {
+    listen.clearError();
+    setShown(o);
+  };
   const [choosing, setChoosing] = useState(false);
   const { found, progress } = dup;
 
@@ -244,6 +222,11 @@ export default function DuplicatesScreen() {
     );
   return (
     <View style={styles.screen}>
+      {listen.error && !open ? (
+        <View style={{ padding: 10, paddingBottom: 0 }}>
+          <Banner text={listen.error} color={colors.danger} onClose={listen.clearError} />
+        </View>
+      ) : null}
       <FlatList
         data={rows}
         keyExtractor={(r) => r.key}
@@ -298,7 +281,7 @@ export default function DuplicatesScreen() {
 
       <UndoBar />
 
-      <Sheet visible={!!open} onClose={() => setOpen(null)}>
+      <Sheet scroll={false} visible={!!open} onClose={() => setOpen(null)}>
         {open?.playlistId ? (
           <CleanUp
             key={`${open.playlistId}:${open.recording.key}`}
@@ -313,6 +296,7 @@ export default function DuplicatesScreen() {
       </Sheet>
 
       <Sheet
+        scroll={false}
         visible={choosing}
         onClose={() => {
           setChoosing(false);
@@ -408,6 +392,11 @@ function CleanUp({
   return (
     <>
       <SheetHead recording={recording} text={`${copies === 2 ? 'twice' : `${copies} times`} in ${name}`} />
+      {listen.error ? (
+        <View style={{ marginBottom: 10 }}>
+          <Banner text={listen.error} color={colors.danger} onClose={listen.clearError} />
+        </View>
+      ) : null}
       <ScrollView style={{ flexShrink: 1 }}>
         <Text style={[styles.muted, { fontSize: 11, fontWeight: '700', letterSpacing: 1.2, marginBottom: 6 }]}>
           KEEP
@@ -486,6 +475,11 @@ function AcrossPlaylists({
   return (
     <>
       <SheetHead recording={recording} text={`in ${count} playlists`} />
+      {listen.error ? (
+        <View style={{ marginBottom: 10 }}>
+          <Banner text={listen.error} color={colors.danger} onClose={listen.clearError} />
+        </View>
+      ) : null}
       <ScrollView style={{ flexShrink: 1 }}>
         {rows.map(({ v, id }) => (
           <Copy

@@ -1,6 +1,7 @@
+import { noDevice } from '../lib/errors';
 import { openSpotifyApp } from '../lib/wakeSpotify';
 import { router, Stack } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { RenameSheet } from '../components/RenameSheet';
@@ -73,6 +74,15 @@ export default function PartyScreen() {
     !showActions &&
     (sheetItem.key === s.currentKey || (P.isPlan(s) && sheetItem.key === party.previewKey));
   const pb = party.playback;
+  // Playing after all, started in Spotify itself: the message that no device plays is over.
+  const { error, clearError } = party;
+  const noDeviceNow = useRef({ on: false, clearError });
+  useEffect(() => {
+    noDeviceNow.current = { on: error === noDevice(), clearError };
+  });
+  useEffect(() => {
+    if (pb?.isPlaying && noDeviceNow.current.on) noDeviceNow.current.clearError();
+  }, [pb]);
   const endPlan = P.endPlan(s, pb && party.isLive && P.currentItem(s)?.track.uri === pb.trackUri ? pb.progressMs : 0);
   // Another party's song may be the same one: only the live party shows its progress.
   const onCurrent = !!pb && !!current && party.isLive && pb.trackUri === current.track.uri;
@@ -477,16 +487,6 @@ export default function PartyScreen() {
               />
             </View>
           ) : null}
-          {party.error ? <Banner text={party.error} color={colors.danger} onClose={party.clearError} /> : null}
-          {party.error?.startsWith('Spotify isn') ? (
-            <Button
-              small
-              kind="secondary"
-              title="Open Spotify"
-              onPress={() => void openSpotifyApp()}
-              style={{ alignSelf: 'flex-start' }}
-            />
-          ) : null}
           {P.usesBackup(s) ? (
             <Banner
               color={colors.backup}
@@ -627,6 +627,22 @@ export default function PartyScreen() {
       <View style={{ height: 0, zIndex: 5 }}>
         <UndoBar />
       </View>
+
+      {/* Below the list, not in it, so it is seen however far that is scrolled. */}
+      {party.error ? (
+        <View style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 6 }}>
+          <Banner text={party.error} color={colors.danger} onClose={party.clearError} />
+          {party.error === noDevice() ? (
+            <Button
+              small
+              kind="secondary"
+              title="Open Spotify"
+              onPress={() => void openSpotifyApp()}
+              style={{ alignSelf: 'flex-start' }}
+            />
+          ) : null}
+        </View>
+      ) : null}
 
       {/* "End party" mode */}
       {endPlan ? (
@@ -811,6 +827,16 @@ export default function PartyScreen() {
           <>
             {/* The song that's playing: its menu is the tempo panel. Any other song: no tempo
                 part, because you can't tap or confirm a song you don't hear. */}
+            {/* ▶ From 25% is in this sheet, which covers the message on the screen. */}
+            {sheetIsCurrent && plan && party.error ? (
+              <View style={{ marginBottom: 10 }}>
+                <Banner
+                  text={party.error === noDevice() ? noDevice('tap ▶ From 25%') : party.error}
+                  color={colors.danger}
+                  onClose={party.clearError}
+                />
+              </View>
+            ) : null}
             {sheetIsCurrent ? (
               <TempoPanel
                 key={sheetItem.key}
@@ -1004,7 +1030,7 @@ export default function PartyScreen() {
 
       {/* Source picker */}
       <Sheet visible={sourceOpen} onClose={() => setSourceOpen(false)}>
-        <ScrollView>
+        <>
           <Text style={[styles.title, { fontSize: 18 }]}>Auto songs come from</Text>
           <Text style={styles.muted}>Changing this regenerates all upcoming auto songs.</Text>
           <SourceActions
@@ -1056,7 +1082,7 @@ export default function PartyScreen() {
               }
             }}
           />
-        </ScrollView>
+        </>
       </Sheet>
 
       <RenameSheet

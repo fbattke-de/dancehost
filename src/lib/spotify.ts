@@ -1,3 +1,4 @@
+import type { PlaylistRow } from '../engine/newSongs';
 import type { Track } from '../engine/types';
 import { SPOTIFY_API } from './config';
 
@@ -74,6 +75,28 @@ function mapPlaylist(p: Json): PlaylistInfo {
   };
 }
 
+/** A file from the user's own computer in a playlist: Spotify only knows its title and artist. */
+function mapLocalFile(t: Json): Track | null {
+  if (!t?.is_local || !t.uri || !t.name) return null;
+  const artists = (t.artists ?? []).map((a: Json) => a?.name).filter(Boolean);
+  return { uri: t.uri, id: t.uri, name: t.name, artists, durationMs: t.duration_ms ?? 0 };
+}
+
+/**
+ * The id in a playlist link (open.spotify.com/playlist/…, also with a language in front and ?si=…
+ * behind) or URI (spotify:playlist:…); null for any other text.
+ */
+export function playlistIdIn(text: string): string | null {
+  const t = text.trim();
+  const m =
+    /^spotify:(?:user:[^:]+:)?playlist:([A-Za-z0-9]{10,40})$/.exec(t) ??
+    /^(?:https?:\/\/)?(?:open|play)\.spotify\.com\/(?:[^?#]*\/)?playlist\/([A-Za-z0-9]{10,40})(?:[/?#]|$)/i.exec(t);
+  return m ? m[1] : null;
+}
+
+/** Spotify gives the playlists it makes ids that start like this. */
+export const isSpotifyMadeId = (id: string) => id.startsWith('37i9dQ');
+
 /** Playlists made by Spotify itself: the Web API doesn't give out their songs (404). */
 export function isSpotifyMade(p: Pick<PlaylistInfo, 'ownerId'>): boolean {
   return p.ownerId === 'spotify';
@@ -110,6 +133,13 @@ export interface RemovedCopies {
 
 const itemsPath = (playlistId: string) => `/playlists/${encodeURIComponent(playlistId)}/items`;
 const uri = (id: string) => `spotify:track:${id}`;
+
+/** The songs that are not in the playlist now more often than before. */
+function notArrived(ids: string[], had: Record<string, number>, now: (string | undefined)[]): string[] {
+  const count = new Map<string | undefined, number>();
+  for (const id of now) count.set(id, (count.get(id) ?? 0) + 1);
+  return ids.filter((id) => (count.get(id) ?? 0) <= (had[id] ?? 0));
+}
 
 /** The removed rows that are not in the playlist now, in order. */
 function missingRows(before: (string | undefined)[], removed: number[], now: (string | undefined)[]): number[] {
@@ -236,19 +266,77 @@ export class SpotifyClient {
    * playlists and other people's that the user can open, but not for playlists made by Spotify.
    */
   async playlistTracks(playlistId: string): Promise<Track[]> {
-    const out: Track[] = [];
+    return (await this.playlistRows(playlistId)).flatMap((r) => (r.playable ? [r.track] : []));
+  }
+
+  /** All songs of a playlist, also greyed-out ones and local files (playable: false). */
+  async playlistRows(playlistId: string): Promise<PlaylistRow[]> {
+    const out: PlaylistRow[] = [];
     let next: string | null = `/playlists/${encodeURIComponent(playlistId)}/items?limit=50&market=from_token`;
     while (next) {
       const page: Json = await this.request(next);
       for (const el of page.items ?? []) {
         const raw = el?.item ?? el?.track;
-        if (isUnplayable(raw)) continue;
-        const t = mapTrack(raw);
-        if (t) out.push(el?.added_at ? { ...t, addedAt: el.added_at } : t);
+        const known = mapTrack(raw);
+        const track = known ?? mapLocalFile(raw);
+        if (track)
+          out.push({
+            track: el?.added_at ? { ...track, addedAt: el.added_at } : track,
+            playable: !!known && !isUnplayable(raw),
+          });
       }
       next = page.next;
     }
     return out;
+  }
+
+  /** Name, owner and size of a playlist, for example from a pasted link. */
+  async playlist(playlistId: string): Promise<PlaylistInfo> {
+    return mapPlaylist(await this.request(`/playlists/${encodeURIComponent(playlistId)}`));
+  }
+
+  /**
+   * Adds songs to the end of a playlist. had: how often each was in it before the first attempt;
+   * now: the ids in it now. Songs that arrived with an earlier attempt are not added again.
+   */
+  async addSongs(playlistId: string, ids: string[], had: Record<string, number>, now: string[]): Promise<void> {
+    let todo = notArrived(ids, had, now);
+    for (let attempt = 1; todo.length; attempt++) {
+      try {
+        for (let i = 0; i < todo.length; i += 100)
+          await this.request(itemsPath(playlistId), {
+            method: 'POST',
+            body: JSON.stringify({ uris: todo.slice(i, i + 100).map(uri) }),
+          });
+        return;
+      } catch (e) {
+        // Refused: asking again gives the same answer.
+        if (attempt >= 3 || (e instanceof SpotifyError && e.status >= 400 && e.status < 500)) throw e;
+        // No answer: the songs may have arrived all the same. Look, then add only what is missing.
+        await sleep(1500 * attempt);
+        todo = notArrived(ids, had, await this.playlistIds(playlistId));
+      }
+    }
+  }
+
+  /** Takes songs that addSongs added out again; copies that were there before (had) stay. */
+  async takeOut(playlistId: string, ids: string[], had: Record<string, number>): Promise<void> {
+    const rest = await this.playlistIds(playlistId);
+    const missing = new Set(notArrived(ids, had, rest));
+    const arrived = ids.filter((id) => !missing.has(id));
+    // Ours are the last ones.
+    for (const id of arrived) rest.splice(rest.lastIndexOf(id), 1);
+    // Spotify removes every copy of a link, so older ones are put back afterwards.
+    const removed = rest.flatMap((id, i) => (id && arrived.includes(id) ? [i] : []));
+    try {
+      for (let i = 0; i < arrived.length; i += 100)
+        await this.request(itemsPath(playlistId), {
+          method: 'DELETE',
+          body: JSON.stringify({ items: arrived.slice(i, i + 100).map((id) => ({ uri: uri(id) })) }),
+        });
+    } finally {
+      if (removed.length) await this.restoreCopies({ playlistId, ids: rest, removed });
+    }
   }
 
   /** When the newest song was added to a playlist (the last one in its list), as an ISO date. */

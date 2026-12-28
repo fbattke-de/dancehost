@@ -3,12 +3,14 @@ import { DarkTheme, Stack, ThemeProvider, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { KeyboardSpace } from '../components/Keyboard';
 import { LoginScreen } from '../components/LoginScreen';
 import { colors, Loading, notify } from '../components/ui';
 import { onStorageError } from '../lib/storage';
 import { AuthProvider, useAuth } from '../state/auth';
 import { DataProvider } from '../state/data';
 import { DuplicatesProvider } from '../state/duplicates';
+import { NewSongsProvider } from '../state/newSongs';
 import { PartyProvider } from '../state/party';
 
 function Gate() {
@@ -21,32 +23,41 @@ function Gate() {
     <DataProvider>
       <PartyProvider>
         <DuplicatesProvider>
-          <Stack
-            screenOptions={{
-              headerStyle: { backgroundColor: colors.card },
-              headerTintColor: colors.text,
-              // Keep content clear of the Android gesture bar / iPhone home indicator.
-              contentStyle: { backgroundColor: colors.bg, paddingBottom: insets.bottom },
-            }}
-          >
-            <Stack.Screen
-              name="(tabs)"
-              options={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}
-            />
-            <Stack.Screen name="callback" options={{ headerShown: false }} />
-            <Stack.Screen name="party" options={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }} />
-            <Stack.Screen name="search" options={{ title: 'Add to manual list' }} />
-            <Stack.Screen name="save" options={{ title: 'Save party to Spotify' }} />
-            <Stack.Screen name="ruleset/[id]" options={{ title: 'Mix' }} />
-            <Stack.Screen name="structure/[id]" options={{ title: 'Structure' }} />
-            <Stack.Screen name="blend/[id]" options={{ title: 'Blend' }} />
-            <Stack.Screen name="bpm/[id]" options={{ title: 'Playlist' }} />
-            <Stack.Screen name="duplicates" options={{ title: 'Duplicate songs' }} />
-            <Stack.Screen
-              name="guide"
-              options={{ title: 'User guide', contentStyle: { backgroundColor: colors.bg } }}
-            />
-          </Stack>
+          <NewSongsProvider>
+            <Stack
+              screenOptions={{
+                headerStyle: { backgroundColor: colors.card },
+                headerTintColor: colors.text,
+                // Keep content clear of the Android gesture bar / iPhone home indicator.
+                contentStyle: { backgroundColor: colors.bg, paddingBottom: insets.bottom },
+              }}
+            >
+              <Stack.Screen
+                name="(tabs)"
+                options={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}
+              />
+              <Stack.Screen name="callback" options={{ headerShown: false }} />
+              <Stack.Screen
+                name="party"
+                options={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}
+              />
+              <Stack.Screen name="search" options={{ title: 'Add to manual list' }} />
+              <Stack.Screen name="save" options={{ title: 'Save party to Spotify' }} />
+              <Stack.Screen name="ruleset/[id]" options={{ title: 'Mix' }} />
+              <Stack.Screen name="structure/[id]" options={{ title: 'Structure' }} />
+              <Stack.Screen name="blend/[id]" options={{ title: 'Blend' }} />
+              <Stack.Screen name="bpm/[id]" options={{ title: 'Playlist' }} />
+              <Stack.Screen name="duplicates" options={{ title: 'Duplicate songs' }} />
+              <Stack.Screen name="new-songs/index" options={{ title: 'Find new songs' }} />
+              <Stack.Screen name="new-songs/already" options={{ title: 'Already there' }} />
+              <Stack.Screen name="new-songs/listen" options={{ headerShown: false }} />
+              <Stack.Screen name="new-songs/added" options={{ title: 'Find new songs' }} />
+              <Stack.Screen
+                name="guide"
+                options={{ title: 'User guide', contentStyle: { backgroundColor: colors.bg } }}
+              />
+            </Stack>
+          </NewSongsProvider>
         </DuplicatesProvider>
       </PartyProvider>
     </DataProvider>
@@ -92,7 +103,9 @@ export default function RootLayout() {
       <ThemeProvider value={theme}>
         <StatusBar style="light" />
         <AuthProvider>
-          <Gate />
+          <KeyboardSpace screens>
+            <Gate />
+          </KeyboardSpace>
         </AuthProvider>
       </ThemeProvider>
     </SafeAreaProvider>

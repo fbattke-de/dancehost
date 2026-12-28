@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import React, { useState } from 'react';
-import { Linking, ScrollView, Switch, Text, View } from 'react-native';
+import { Linking, Switch, Text, View } from 'react-native';
+import { FormScroll } from '../components/Keyboard';
 import { Banner, Button, colors, Field, styles } from '../components/ui';
 import * as P from '../engine/party';
 import { applyNameTemplate, formatLong, formatMs } from '../lib/format';
@@ -26,7 +27,7 @@ export default function SaveScreen() {
   const never = s.manual.length - started.length + s.auto.length;
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+    <FormScroll style={styles.screen} contentContainerStyle={styles.content}>
       <Text style={styles.muted}>New playlist name</Text>
       <Field value={name} onChangeText={setName} />
       {plan ? (
@@ -136,6 +137,6 @@ export default function SaveScreen() {
           }}
         />
       )}
-    </ScrollView>
+    </FormScroll>
   );
 }

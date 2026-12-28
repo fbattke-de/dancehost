@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import React, { useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
+import { FormScroll } from '../../components/Keyboard';
 import { RenameSheet } from '../../components/RenameSheet';
 import { Sheet, SheetAction } from '../../components/Sheet';
 import { Button, colors, confirm, Field, Loading, styles } from '../../components/ui';
@@ -140,7 +141,7 @@ export default function PartiesScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: 100 }]}>
+      <FormScroll style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: 100 }]}>
         {current ? (
           <Pressable
             onLongPress={() => setMenu(current)}
@@ -216,7 +217,7 @@ export default function PartiesScreen() {
         ) : (
           list.map(row)
         )}
-      </ScrollView>
+      </FormScroll>
 
       <Pressable
         accessibilityLabel={plans ? 'New plan' : 'New party'}
@@ -244,7 +245,7 @@ export default function PartiesScreen() {
       {/* Long-press menu of a party or plan */}
       <Sheet visible={!!menu} onClose={() => setMenu(null)}>
         {menu ? (
-          <ScrollView>
+          <>
             <Text style={[styles.title, { fontSize: 18 }]}>{menu.name}</Text>
             <SheetAction
               icon="↗"
@@ -318,7 +319,7 @@ export default function PartiesScreen() {
               detail="Removes it from this device. A playlist saved to Spotify stays there."
               onPress={() => void remove(menu)}
             />
-          </ScrollView>
+          </>
         ) : null}
       </Sheet>
 
@@ -332,7 +333,7 @@ export default function PartiesScreen() {
 
       {/* New party or plan: which one comes from the list shown */}
       <Sheet visible={newOpen} onClose={() => setNewOpen(false)}>
-        <ScrollView>
+        <>
           <Text style={[styles.title, { fontSize: 18 }]}>{plans ? 'New plan' : 'New party'}</Text>
           <Field
             style={{ marginTop: 12 }}
@@ -347,7 +348,7 @@ export default function PartiesScreen() {
               </Text>
               <Text style={[styles.sectionTitle, { marginTop: 14 }]}>Fill up to a play time of</Text>
               <View style={{ marginTop: 6 }}>
-                <PlanTimeInput value={planMs} onChange={setPlanMs} />
+                <PlanTimeInput live value={planMs} onChange={setPlanMs} />
               </View>
             </>
           ) : null}
@@ -379,7 +380,7 @@ export default function PartiesScreen() {
               await filling;
             }}
           />
-        </ScrollView>
+        </>
       </Sheet>
     </View>
   );

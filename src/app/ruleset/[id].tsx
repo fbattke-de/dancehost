@@ -2,7 +2,8 @@ import { numberedName } from '../../engine/names';
 import { newKey } from '../../engine/party';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import React, { useRef, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
+import { FormScroll } from '../../components/Keyboard';
 import { PlaylistPicker } from '../../components/PlaylistPicker';
 import { FilterEditor, FilterSummary } from '../../components/FilterEditor';
 import { Banner, Button, colors, confirm, Field, IconButton, styles } from '../../components/ui';
@@ -64,7 +65,7 @@ function RulesetEditor() {
 
   return (
     <View style={styles.screen}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <FormScroll contentContainerStyle={styles.content}>
         <Stack.Screen options={{ title: existing ? 'Edit mix' : 'New mix' }} />
         <Field value={draft.name} onChangeText={rename} placeholder="Mix name" />
         <Text style={styles.muted}>Changing one percentage adjusts the others so the total stays at 100%.</Text>
@@ -203,7 +204,7 @@ function RulesetEditor() {
             setPicking(false);
           }}
         />
-      </ScrollView>
+      </FormScroll>
       <UndoBar />
       {guard.question}
     </View>

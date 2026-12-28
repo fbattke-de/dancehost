@@ -1,6 +1,6 @@
 import { router, useIsFocused } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { Modal, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   backspace,
@@ -22,6 +22,7 @@ import type { BpmOp, FilterToken, RulesetEntry, Track } from '../engine/types';
 import { bpmOf, ensureBpm, isManualBpm } from '../lib/bpm';
 import { useData } from '../state/data';
 import { dismissUndo, offerUndo } from '../state/undo';
+import { FormScroll, KeyboardSpace } from './Keyboard';
 import { Sheet } from './Sheet';
 import { Button, Chip, colors, Field, palette, styles } from './ui';
 import { useLeaveGuard } from './LeaveGuard';
@@ -539,191 +540,193 @@ export function FilterEditor({
   const errEnd = err ? err.indexOf('. ') + 1 || err.length : 0;
   return (
     <Modal visible animationType="slide" onRequestClose={guard.close}>
-      <SafeAreaView style={styles.screen}>
-        <ScrollView contentContainerStyle={[styles.content, { gap: 14 }]}>
-          <View style={styles.row}>
-            <Button kind="ghost" small title={`‹ ${backTitle}`} onPress={guard.close} />
-            <View style={{ flex: 1 }} />
-            <Button small title="Done" disabled={!!err} onPress={() => onDone(e)} />
-          </View>
-          <Text style={[styles.title, { fontSize: 26 }]}>{title}</Text>
-          <View style={[styles.row, { backgroundColor: colors.card, borderRadius: 14, padding: 4 }]}>
-            <Button
-              kind={!isExpr ? 'primary' : 'ghost'}
-              title="Simple"
-              style={{ flex: 1 }}
-              onPress={() => patch({ filterMode: 'simple' })}
-            />
-            <Button
-              kind={isExpr ? 'primary' : 'ghost'}
-              title="Expression"
-              style={{ flex: 1 }}
-              onPress={() => {
-                const next = expr.length ? expr : simpleToExpr(e);
-                patch({ filterMode: 'expr', expr: next });
-                if (!isExpr) setCursor(next.length);
-              }}
-            />
-          </View>
-
-          {!isExpr ? (
-            <View style={{ gap: 12 }}>
-              <TagFilter entry={e} onChange={patch} onRemove={(p) => remove('Song tags removed', p)} />
-              <BpmRange entry={e} onChange={patch} onRemove={(p) => remove('BPM range removed', p)} />
+      <KeyboardSpace style={{ backgroundColor: colors.bg }}>
+        <SafeAreaView style={styles.screen}>
+          <FormScroll contentContainerStyle={[styles.content, { gap: 14 }]}>
+            <View style={styles.row}>
+              <Button kind="ghost" small title={`‹ ${backTitle}`} onPress={guard.close} />
+              <View style={{ flex: 1 }} />
+              <Button small title="Done" disabled={!!err} onPress={() => onDone(e)} />
             </View>
-          ) : (
-            <View style={{ gap: 14 }}>
-              <ExprBox {...here} error={!!err} onCursor={setCursor} onEdit={(i) => change(i)?.run()} />
-              <View style={[styles.row, { gap: 8 }]}>
-                <Button
-                  kind="secondary"
-                  title="◀"
-                  label="Cursor left"
-                  disabled={here.cursor === 0}
-                  onPress={() => setCursor(here.cursor - 1)}
-                />
-                <Button
-                  kind="secondary"
-                  title="▶"
-                  label="Cursor right"
-                  disabled={here.cursor === expr.length}
-                  onPress={() => setCursor(here.cursor + 1)}
-                />
-                <View style={{ flex: 1 }} />
-                {changeHere ? <Button kind="ghost" title={changeHere.title} onPress={changeHere.run} /> : null}
-              </View>
-              {err ? (
-                <Text style={styles.text}>
-                  <Text style={{ fontWeight: '700' }}>{err.slice(0, errEnd)}</Text>
-                  <Text style={{ color: colors.danger }}>{err.slice(errEnd)}</Text>
-                </Text>
-              ) : (
-                <FitLine entry={e} />
-              )}
-
-              <Text style={label}>TAGS</Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {data.tagCatalog.map((t) => (
-                  <TokenView key={t} t={{ k: 'tag', tag: t }} onPress={() => add({ k: 'tag', tag: t })} />
-                ))}
-                {data.tagCatalog.length === 0 ? (
-                  <Text style={styles.muted}>No tags yet. Tag songs on the Playlists tab first.</Text>
-                ) : null}
-              </View>
-
-              <Text style={label}>COMBINE</Text>
-              <View style={[styles.row, { gap: 8 }]}>
-                {opBtn({ k: 'and' }, 'AND', canJoin(expr, here.cursor))}
-                {opBtn({ k: 'or' }, 'OR', canJoin(expr, here.cursor))}
-                {opBtn({ k: 'not' }, 'NOT', true)}
-                {opBtn({ k: '(' }, '(', true)}
-                {opBtn({ k: ')' }, ')', canClose(expr, here.cursor))}
-                <Button
-                  kind="secondary"
-                  title="⌫"
-                  disabled={here.cursor === 0}
-                  style={{ flex: 1, paddingHorizontal: 0 }}
-                  onPress={() => {
-                    const next = backspace(here);
-                    const text = tokenText(expr[here.cursor - 1]);
-                    remove(`“${text}” removed`, { expr: next.tokens }, next.cursor, 'filter ⌫');
-                  }}
-                />
-              </View>
-
-              <Text style={label}>BPM</Text>
-              <View style={[styles.row, { gap: 8 }]}>
-                {OPS.map((o) => (
-                  <Button
-                    key={o}
-                    kind="secondary"
-                    title={o}
-                    style={o === 'between' ? { flex: 2, paddingHorizontal: 0 } : { flex: 1, paddingHorizontal: 0 }}
-                    onPress={() => setBpm({ index: null, start: { op: o } })}
-                  />
-                ))}
-              </View>
-              {usesBpm(e) ? (
-                <Check
-                  on={!!e.onlyConfirmed}
-                  title="Only confirmed bpm"
-                  onPress={() => patch({ onlyConfirmed: !e.onlyConfirmed })}
-                />
-              ) : null}
-              <Text style={styles.muted}>
-                New parts go where the cursor is. Tap a part or a gap to put it there, or use ◀ ▶. Tap a part again to
-                change it. AND is added for you between parts, and goes before OR unless you use brackets. Songs with no
-                known tempo never fit a filter that uses BPM.
-              </Text>
-            </View>
-          )}
-
-          {hasFilter(e) ? (
-            <Button
-              kind="ghost"
-              title="Remove filter"
-              onPress={() =>
-                onDone({
-                  ...e,
-                  filterMode: undefined,
-                  expr: undefined,
-                  tags: undefined,
-                  tagMode: undefined,
-                  bpmMin: null,
-                  bpmMax: null,
-                  onlyConfirmed: false,
-                })
-              }
-            />
-          ) : null}
-        </ScrollView>
-        <UndoBar />
-        {guard.question}
-
-        <BpmSheet
-          start={bpm?.start ?? null}
-          editing={bpm?.index != null}
-          onClose={() => setBpm(null)}
-          onRemove={() => {
-            if (bpm?.index != null) removePart(bpm.index);
-            setBpm(null);
-          }}
-          onDone={(t) => {
-            if (bpm?.index != null) patch({ expr: replaceToken(expr, bpm.index, t) });
-            else add(t);
-            setBpm(null);
-          }}
-        />
-        <Sheet visible={tagAt != null} onClose={() => setTagAt(null)}>
-          {tagAt != null && expr[tagAt]?.k === 'tag' ? (
-            <View style={{ gap: 12 }}>
-              <Text style={[styles.title, { fontSize: 18 }]}>Change or remove this tag</Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {data.tagCatalog.map((t) => (
-                  <Chip
-                    key={t}
-                    label={t}
-                    color={tagColor(t)}
-                    selected={(expr[tagAt] as { tag: string }).tag === t}
-                    onPress={() => {
-                      patch({ expr: replaceToken(expr, tagAt, { k: 'tag', tag: t }) });
-                      setTagAt(null);
-                    }}
-                  />
-                ))}
-              </View>
+            <Text style={[styles.title, { fontSize: 26 }]}>{title}</Text>
+            <View style={[styles.row, { backgroundColor: colors.card, borderRadius: 14, padding: 4 }]}>
               <Button
-                kind="secondary"
-                title="Remove"
+                kind={!isExpr ? 'primary' : 'ghost'}
+                title="Simple"
+                style={{ flex: 1 }}
+                onPress={() => patch({ filterMode: 'simple' })}
+              />
+              <Button
+                kind={isExpr ? 'primary' : 'ghost'}
+                title="Expression"
+                style={{ flex: 1 }}
                 onPress={() => {
-                  removePart(tagAt);
-                  setTagAt(null);
+                  const next = expr.length ? expr : simpleToExpr(e);
+                  patch({ filterMode: 'expr', expr: next });
+                  if (!isExpr) setCursor(next.length);
                 }}
               />
             </View>
-          ) : null}
-        </Sheet>
-      </SafeAreaView>
+
+            {!isExpr ? (
+              <View style={{ gap: 12 }}>
+                <TagFilter entry={e} onChange={patch} onRemove={(p) => remove('Song tags removed', p)} />
+                <BpmRange entry={e} onChange={patch} onRemove={(p) => remove('BPM range removed', p)} />
+              </View>
+            ) : (
+              <View style={{ gap: 14 }}>
+                <ExprBox {...here} error={!!err} onCursor={setCursor} onEdit={(i) => change(i)?.run()} />
+                <View style={[styles.row, { gap: 8 }]}>
+                  <Button
+                    kind="secondary"
+                    title="◀"
+                    label="Cursor left"
+                    disabled={here.cursor === 0}
+                    onPress={() => setCursor(here.cursor - 1)}
+                  />
+                  <Button
+                    kind="secondary"
+                    title="▶"
+                    label="Cursor right"
+                    disabled={here.cursor === expr.length}
+                    onPress={() => setCursor(here.cursor + 1)}
+                  />
+                  <View style={{ flex: 1 }} />
+                  {changeHere ? <Button kind="ghost" title={changeHere.title} onPress={changeHere.run} /> : null}
+                </View>
+                {err ? (
+                  <Text style={styles.text}>
+                    <Text style={{ fontWeight: '700' }}>{err.slice(0, errEnd)}</Text>
+                    <Text style={{ color: colors.danger }}>{err.slice(errEnd)}</Text>
+                  </Text>
+                ) : (
+                  <FitLine entry={e} />
+                )}
+
+                <Text style={label}>TAGS</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {data.tagCatalog.map((t) => (
+                    <TokenView key={t} t={{ k: 'tag', tag: t }} onPress={() => add({ k: 'tag', tag: t })} />
+                  ))}
+                  {data.tagCatalog.length === 0 ? (
+                    <Text style={styles.muted}>No tags yet. Tag songs on the Playlists tab first.</Text>
+                  ) : null}
+                </View>
+
+                <Text style={label}>COMBINE</Text>
+                <View style={[styles.row, { gap: 8 }]}>
+                  {opBtn({ k: 'and' }, 'AND', canJoin(expr, here.cursor))}
+                  {opBtn({ k: 'or' }, 'OR', canJoin(expr, here.cursor))}
+                  {opBtn({ k: 'not' }, 'NOT', true)}
+                  {opBtn({ k: '(' }, '(', true)}
+                  {opBtn({ k: ')' }, ')', canClose(expr, here.cursor))}
+                  <Button
+                    kind="secondary"
+                    title="⌫"
+                    disabled={here.cursor === 0}
+                    style={{ flex: 1, paddingHorizontal: 0 }}
+                    onPress={() => {
+                      const next = backspace(here);
+                      const text = tokenText(expr[here.cursor - 1]);
+                      remove(`“${text}” removed`, { expr: next.tokens }, next.cursor, 'filter ⌫');
+                    }}
+                  />
+                </View>
+
+                <Text style={label}>BPM</Text>
+                <View style={[styles.row, { gap: 8 }]}>
+                  {OPS.map((o) => (
+                    <Button
+                      key={o}
+                      kind="secondary"
+                      title={o}
+                      style={o === 'between' ? { flex: 2, paddingHorizontal: 0 } : { flex: 1, paddingHorizontal: 0 }}
+                      onPress={() => setBpm({ index: null, start: { op: o } })}
+                    />
+                  ))}
+                </View>
+                {usesBpm(e) ? (
+                  <Check
+                    on={!!e.onlyConfirmed}
+                    title="Only confirmed bpm"
+                    onPress={() => patch({ onlyConfirmed: !e.onlyConfirmed })}
+                  />
+                ) : null}
+                <Text style={styles.muted}>
+                  New parts go where the cursor is. Tap a part or a gap to put it there, or use ◀ ▶. Tap a part again to
+                  change it. AND is added for you between parts, and goes before OR unless you use brackets. Songs with
+                  no known tempo never fit a filter that uses BPM.
+                </Text>
+              </View>
+            )}
+
+            {hasFilter(e) ? (
+              <Button
+                kind="ghost"
+                title="Remove filter"
+                onPress={() =>
+                  onDone({
+                    ...e,
+                    filterMode: undefined,
+                    expr: undefined,
+                    tags: undefined,
+                    tagMode: undefined,
+                    bpmMin: null,
+                    bpmMax: null,
+                    onlyConfirmed: false,
+                  })
+                }
+              />
+            ) : null}
+          </FormScroll>
+          <UndoBar />
+          {guard.question}
+
+          <BpmSheet
+            start={bpm?.start ?? null}
+            editing={bpm?.index != null}
+            onClose={() => setBpm(null)}
+            onRemove={() => {
+              if (bpm?.index != null) removePart(bpm.index);
+              setBpm(null);
+            }}
+            onDone={(t) => {
+              if (bpm?.index != null) patch({ expr: replaceToken(expr, bpm.index, t) });
+              else add(t);
+              setBpm(null);
+            }}
+          />
+          <Sheet visible={tagAt != null} onClose={() => setTagAt(null)}>
+            {tagAt != null && expr[tagAt]?.k === 'tag' ? (
+              <View style={{ gap: 12 }}>
+                <Text style={[styles.title, { fontSize: 18 }]}>Change or remove this tag</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {data.tagCatalog.map((t) => (
+                    <Chip
+                      key={t}
+                      label={t}
+                      color={tagColor(t)}
+                      selected={(expr[tagAt] as { tag: string }).tag === t}
+                      onPress={() => {
+                        patch({ expr: replaceToken(expr, tagAt, { k: 'tag', tag: t }) });
+                        setTagAt(null);
+                      }}
+                    />
+                  ))}
+                </View>
+                <Button
+                  kind="secondary"
+                  title="Remove"
+                  onPress={() => {
+                    removePart(tagAt);
+                    setTagAt(null);
+                  }}
+                />
+              </View>
+            ) : null}
+          </Sheet>
+        </SafeAreaView>
+      </KeyboardSpace>
     </Modal>
   );
 }

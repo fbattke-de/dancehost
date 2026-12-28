@@ -1,5 +1,5 @@
 /** Stand-ins for the native modules, for the tests in this folder (see run.mjs). */
-import { useEffect, useId, useRef, useSyncExternalStore } from 'react';
+import { createContext, useEffect, useId, useContext, useRef, useSyncExternalStore } from 'react';
 
 type Fn = (...a: any[]) => any;
 
@@ -55,10 +55,25 @@ export const Switch = 'Switch';
 export const StyleSheet = { create: <T>(s: T) => s, hairlineWidth: 1 };
 export const Linking = { openURL: async () => undefined };
 export const Alert = { alert: () => undefined };
+export const useWindowDimensions = () => ({ width: 390, height: 844, scale: 2, fontScale: 1 });
 export const PermissionsAndroid = { request: async () => 'granted' };
 
 export const SafeAreaView = 'SafeAreaView';
-export const useSafeAreaInsets = () => ({ top: 0, bottom: 0, left: 0, right: 0 });
+export const SafeAreaInsetsContext = createContext<{ top: number; bottom: number; left: number; right: number } | null>(
+  null,
+);
+export const useSafeAreaInsets = () => useContext(SafeAreaInsetsContext) ?? { top: 0, bottom: 0, left: 0, right: 0 };
+/** The on-screen keyboard. */
+export const Keyboard = {
+  on: new Map<string, Fn>(),
+  addListener: (name: string, fn: Fn) => void Keyboard.on.set(name, fn),
+  scheduleLayoutAnimation: () => undefined,
+  /** Opens with its top edge at `y`, or closes (null). */
+  move: (y: number | null) =>
+    y === null
+      ? Keyboard.on.get('keyboardDidHide')?.({})
+      : Keyboard.on.get('keyboardDidShow')?.({ endCoordinates: { screenY: y } }),
+};
 /** The open screen: where the app went, and what holds it back (see usePreventRemove). */
 export const nav = {
   id: '',
@@ -82,6 +97,7 @@ export const router = {
   push: (to: string) => nav.went.push(to),
   back: () => nav.leave('back'),
   replace: (to: string) => nav.leave(to),
+  dismissTo: (to: string) => nav.leave(to),
   canGoBack: () => true,
 };
 export const Stack = { Screen: () => null };

@@ -3,6 +3,7 @@ import { clientId, isCustomClientId } from '../lib/auth';
 import { Platform } from 'react-native';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { renameTagInExpr } from '../engine/filterExpr';
+import { mergeNewSongs, NO_NEW_SONGS, type NewSongsState } from '../engine/newSongs';
 import { renameTag, tagsOf as tagsOfSong, withTag, type SongTags } from '../engine/songTags';
 import type { Blend, Ruleset, Structure, Track } from '../engine/types';
 import { isSpotifyMade, SpotifyError, type PlaylistInfo } from '../lib/spotify';
@@ -110,16 +111,20 @@ export interface DataValue {
   settings: Settings;
   updateSettings: (patch: Partial<Settings>) => void;
 
+  /** Find new songs: songs skipped and unfinished rounds. */
+  newSongs: NewSongsState;
+  updateNewSongs: (updater: (prev: NewSongsState) => NewSongsState) => void;
+
   /** Settings, rulesets, structures, blends and song tags, for an export file. */
   exportBackup: () => Backup;
-  /** Replaces settings, rulesets, structures, blends and song tags with those from an export file. Returns its undo. */
+  /** Replaces settings, rulesets, structures, blends and song tags with those from an export file, and adds its skipped songs. Returns its undo. */
   importBackup: (b: Backup) => () => void;
 
   /** Songs of a playlist, loaded once per app session (again after clearPools or a refresh of the playlists). */
   getPool: (playlistId: string) => Promise<Track[]>;
   /** Playlists are read again when needed next; without a connection the songs read before are used. */
   clearPools: () => void;
-  /** Songs were taken out of a playlist in Spotify: read it again when needed next. */
+  /** Songs were taken out of a playlist in Spotify (or added: a negative count): read it again when needed next. */
   songsRemoved: (playlistId: string, count: number) => void;
 }
 
@@ -222,6 +227,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   // Settings saved by an older version (or imported) may lack newer keys: fill them with defaults.
   const settings = useMemo(() => ({ ...DEFAULT_SETTINGS, ...storedSettings }), [storedSettings]);
   const [playlists, setPlaylists] = usePersisted<PlaylistInfo[]>(KEYS.playlistCache, [], onLoaded);
+  const [newSongs, updateNewSongs] = usePersisted<NewSongsState>(KEYS.newSongs, NO_NEW_SONGS, onLoaded);
   const [playlistsLoading, setPlaylistsLoading] = useState(false);
   const [playlistsError, setPlaylistsError] = useState<string | null>(null);
   const [playlistsErrorStatus, setPlaylistsErrorStatus] = useState<number | null>(null);
@@ -319,7 +325,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     ]);
 
   const value: DataValue = {
-    loaded: loadCount >= 7,
+    loaded: loadCount >= 8,
     playlists,
     playlistsLoading,
     playlistsError,
@@ -403,6 +409,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           offerUndo(`Backup playlist ${patch.backupPlaylistId ? 'changed' : 'removed'}`, undo);
     },
 
+    newSongs,
+    updateNewSongs,
+
     exportBackup: () => ({
       app: 'spotifyparty',
       version: 1,
@@ -414,6 +423,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       tags: {},
       songTags,
       tagCatalog,
+      newSongs,
       clientId: isCustomClientId() ? clientId() : null,
     }),
     importBackup: (b) => {
@@ -427,6 +437,15 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       ];
       // Files from before song tags (0.8 and older) keep the song tags on this device.
       if (b.songTags) undos.push(changeWithUndo(setSongTags, () => b.songTags!, restoreSongTags));
+      if (b.newSongs)
+        undos.push(
+          changeWithUndo(
+            updateNewSongs,
+            (prev) => mergeNewSongs(prev, b.newSongs!),
+            // Used since: what came with the file does no harm.
+            (now, before, after) => (now === after ? before : now),
+          ),
+        );
       return all(undos);
     },
 

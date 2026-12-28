@@ -181,6 +181,7 @@ export class FakeSpotify {
       return [...this.queued, ...auto].slice(0, this.listMax);
     },
     seek: async (ms: number) => {
+      this.commands.push(`seek ${Math.round(ms / 1000)}`);
       await this.call('seek');
       this.pos = ms;
     },

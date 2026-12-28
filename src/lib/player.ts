@@ -59,6 +59,8 @@ export class Player {
   private appState: NativeEventSubscription | null = null;
   /** The link hung and the app went online for now: keep trying to get it back. */
   private hung = false;
+  /** Counts the songs started, so that waiting to seek ends when another one is. */
+  private starts = 0;
 
   constructor(
     private client: SpotifyClient,
@@ -235,36 +237,50 @@ export class Player {
     return withSpotifyDevice(this.client, deviceId, fn, onDevice, recently);
   }
 
+  /** True once Spotify reports the song at that position (only checked when one is given). */
   async play(
     uri: string,
     deviceId: string | null,
     onDevice: (id: string) => void,
     recently: boolean,
     positionMs?: number,
-  ) {
+  ): Promise<boolean> {
+    const start = ++this.starts;
     await this.run(
       () => AppRemote!.play(uri),
       () => this.online(deviceId, (d) => this.client.play(uri, d, positionMs), onDevice, recently),
       'play',
     );
-    if (positionMs) await this.seekWhenLoaded(uri, positionMs, deviceId);
+    return positionMs === undefined || this.seekWhenLoaded(uri, positionMs, deviceId, start);
   }
 
   /**
    * Starting a song somewhere in the middle: Spotify ignores a seek sent before the new song has
-   * loaded, so wait until it reports the song, then seek if it isn't there yet.
+   * loaded, so wait until it reports the song, then seek if it isn't there yet. True once it is there.
    */
-  private async seekWhenLoaded(uri: string, positionMs: number, deviceId: string | null) {
+  private async seekWhenLoaded(
+    uri: string,
+    positionMs: number,
+    deviceId: string | null,
+    start: number,
+  ): Promise<boolean> {
+    const startedAt = Date.now();
     for (let i = 0; i < 12; i++) {
       await sleep(i === 0 ? 300 : 400);
       const pb = await this.playback().catch(() => null);
+      // Started again meanwhile, maybe the same song from the beginning.
+      if (start !== this.starts) return false;
       if (pb?.trackUri !== uri) continue;
-      if (pb.progressMs >= positionMs - 3000) return;
+      // Further on than it can be: the same song from before this start.
+      if (pb.progressMs > positionMs + (Date.now() - startedAt) + 3000) continue;
+      if (pb.progressMs >= positionMs - 3000) return true;
       await this.seek(positionMs, deviceId).catch(() => undefined);
       await sleep(500);
       const again = await this.playback().catch(() => null);
-      if (again?.trackUri === uri && again.progressMs >= positionMs - 3000) return;
+      if (start !== this.starts) return false;
+      if (again?.trackUri === uri && again.progressMs >= positionMs - 3000) return true;
     }
+    return false;
   }
 
   resume(deviceId: string | null, onDevice: (id: string) => void, recently: boolean) {
@@ -291,6 +307,12 @@ export class Player {
       () => this.client.seek(positionMs, deviceId ?? undefined),
       'seek',
     );
+  }
+
+  /** A jump by the user: also ends waiting to seek after a start. */
+  jump(positionMs: number, deviceId: string | null) {
+    this.starts++;
+    return this.seek(positionMs, deviceId);
   }
 
   pause() {

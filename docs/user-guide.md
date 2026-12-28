@@ -4,7 +4,7 @@
 
 DanceHost plays music from your Spotify account. You pick the songs that matter, and the app fills the rest of the night from your playlists, following your own mix rules, and can pick only songs with the tags you choose.
 
-This guide takes about five minutes. The pictures are design mockups, so the real app may look slightly different. This guide is for version 0.86.
+This guide takes about five minutes. The pictures are design mockups, so the real app may look slightly different. This guide is for version 0.87.
 
 <p>
 <img src="guide-images/01.webp" alt="Parties home screen with a New party button, the party in progress and past parties" width="240">
@@ -95,6 +95,19 @@ A playlist shows its songs with their tempo and their tags. Tags belong to songs
 - Under **Song tags** at the bottom of the Playlists tab, or in **Settings › Song tags**, add tags, or tap one to rename or delete it. Deleting removes it from all songs and from the filters of all mixes. Renaming to a tag that already exists merges the two.
 
 Tags are saved on your phone only and are part of the setup export. They don't change anything in Spotify.
+
+### Find new songs
+
+Tap **Find new songs** at the top of the Playlists tab to listen through another playlist and add what you don't have yet to one of yours.
+
+- **Listen to:** one of your playlists or a public one. Search by name, or paste a playlist link from Spotify (**Share › Copy link to playlist**). Playlists made by Spotify itself can't be read by apps.
+- **Add to:** one of your own or collaborative playlists.
+- The app then counts the songs that are new. **Show** lists the ones you already have. Those with a different length come first, because they may be another version: listen to theirs and yours, and tap **Check anyway** to put a song back. **Same title and length** in yellow means the recording codes differ, so it may still be another recording.
+- **Start listening** plays each new song from 25%. **Copy** and **Skip** go on to the next song, **Go back** returns to the one before so you can decide again, **Forward 25%** jumps ahead by a quarter of the song (until 70% of it), and **Restart** plays the current song from the beginning. The bar under the title shows the position in the song.
+- **End & add** puts the copied songs at the end of your playlist in Spotify. Until then nothing is added. If you leave before that, the music stops and the app keeps your choices, also when it is closed.
+- **Continue from where I left off** goes on with the rest the next time. Skipped songs don't come up again for the same playlist, whichever playlist you listen to. Switch on **Include previously skipped** to hear them again.
+
+A running party waits while you listen: go back to it and press play. What you skipped is saved on your device and is part of the setup export.
 
 ### Find duplicate songs
 
@@ -211,6 +224,7 @@ The same bar appears for eight seconds in the rest of the app:
 - after you take a playlist, step, keyframe or filter part out while editing. Undo ends when you make the next change there.
 - after you set or confirm a tempo, import tempos or a setup, remove or change the backup playlist, or answer “Not the same song”.
 - after you remove duplicates from a playlist: the songs go back to their places in Spotify, but Spotify shows them as added today.
+- after **End & add** in Find new songs: the added songs are taken out of the playlist again, and your choices are back, not added yet.
 
 Undo takes back only that one change. What you changed since then stays.
 
@@ -349,7 +363,7 @@ Turn on **Try to get song BPM from online sources** in Settings to see an estima
 
 - **In a party or plan:** tap the song that is playing (or **Tap bpm** in the player bar). Its menu opens with the tempo panel. In a plan, **More actions…** shows the rest of the menu.
 - **Playlist screen:** on the **Playlists** tab tap a playlist, or tap **Tag songs** or **Set missing tempos** in a mix's simple filter. From a filter, going back returns you to it: what you changed there is kept, and the song counts include the new tags and tempos. Filter by **All songs**, **Without tags**, **Without bpm** or **Unconfirmed**, and pick an **Order**. Tap **✓ Confirm** or **Tempo & tags…** on a song. Tap the selected filter again to refresh the list.
-- **Tap through:** on the playlist screen, tap **▶ Start with the first song** to go through the list song by song, each playing from 25 %. **Use … & next** or **✓ Confirm … & next** saves and moves on, **Skip** goes on without saving, **Stop** ends it. Tags you tap at the top are saved right away; if you only set tags, **Next ⏭** moves on.
+- **Tap through:** on the playlist screen, tap **▶ Start with the first song** to go through the list song by song, each playing from 25 %. **Use … & next** or **✓ Confirm … & next** saves and moves on, **Skip** goes on without saving, **Stop** ends it. If a song can't be played, a message says why; tap **Try again** once Spotify is open. Tags you tap at the top are saved right away; if you only set tags, **Next ⏭** moves on.
 
 <p>
 <img src="guide-images/22.webp" alt="Tap through on the Tempos screen: the song playing from 25 %, Confirm and next, the tap pad, half and double, Reset taps, Skip, and Use and next lit up on the beat" width="240">
@@ -372,7 +386,7 @@ Everything on the **Settings** tab is stored on this device.
 - **Song details:** **Compact** shows a small mix label on auto songs. **Detailed** shows the song's tags between the bpm and the artist, and a line with the mix and the playlist. The switches below choose whether to show the playlist, the mix filters (bpm range and song tags) and the song tags. The mix filters are off by default.
 - **Try to get song BPM from online sources:** looks up tempos and shows them before the artist. Needed for bpm filters in mixes. Your own corrections always win.
 - **Song tags:** the tag list, the same as at the bottom of the Playlists tab: add a tag, or tap one to rename or delete it.
-- **Backup › Export setup / Import setup:** saves everything (settings, mixes, structures, blends, song tags, all parties and plans, all song tempos) as one file, or loads such a file. See “Back up or move your setup” below.
+- **Backup › Export setup / Import setup:** saves everything (settings, mixes, structures, blends, song tags, all parties and plans, all song tempos, songs skipped in Find new songs) as one file, or loads such a file. See “Back up or move your setup” below.
 - **Song tempos › Export tempos / Import tempos:** shares the tempos you set, tapped or confirmed as a separate file; importing adds them to yours.
 - **Help › Read the docs:** opens this guide, also without internet.
 - **Account:** shows who is logged in, how many playlists you own, and the Client ID in use. **Log out** signs you out; your tags, mixes, structures and parties stay on the device. To use a different Spotify app, log out and tap **Change Spotify app setup** on the login page.
@@ -388,12 +402,12 @@ The app version is shown at the bottom of Settings and on the login page.
 
 ## Back up or move your setup
 
-In **Settings**, **Export setup** saves everything as one JSON file: your settings, mixes, structures, blends, song tags, all past and current parties and plans, and all song tempos (also the ones found online). On another device, after reinstalling, or when moving to a new web address, use **Import setup** to load that file. This is also the easy way to build your mixes on a computer and then use them on your phone.
+In **Settings**, **Export setup** saves everything as one JSON file: your settings, mixes, structures, blends, song tags, all past and current parties and plans, all song tempos (also the ones found online), and the songs you skipped in Find new songs. On another device, after reinstalling, or when moving to a new web address, use **Import setup** to load that file. This is also the easy way to build your mixes on a computer and then use them on your phone.
 
-Import replaces the settings, mixes, structures, blends and song tags on the device (a file from a version before 0.81 has no song tags and leaves yours as they are; its old playlist tags are not used). Parties and tempos from the file are added to the ones already there: a party that exists on both keeps its newer version (the party open right now and the one that plays are never replaced), and tempos you set, tapped or confirmed on this device keep your value. A popup then shows how many parties and tempos were added. Files from older versions without parties or tempos still load.
+Import replaces the settings, mixes, structures, blends and song tags on the device (a file from a version before 0.81 has no song tags and leaves yours as they are; its old playlist tags are not used). Parties, tempos and skipped songs from the file are added to the ones already there: a party that exists on both keeps its newer version (the party open right now and the one that plays are never replaced), and tempos you set, tapped or confirmed on this device keep your value. A popup then shows how many parties and tempos were added. Files from older versions without parties or tempos still load.
 
 **Share song tempos:** tempos have their own export and import, under **Settings › Song tempos**. **Export tempos** first tells you how many tempos it will save (OK or Cancel), then saves the tempos you set, tapped or confirmed (with their “confirmed” mark) as a separate file; tempos the app only found online are left out. **Import tempos** loads a friend's file and adds the tempos to yours: a song whose tempo you already set, tapped or confirmed keeps your value. Afterwards a popup shows how many tempos were read from the file, how many were skipped because you already set them, and how many were imported. Your settings, mixes and structures are not touched. (A setup export also contains all tempos; this separate file is for sharing only the ones you set.)
 
 ---
 
-*DanceHost user guide, version 0.86. Spotify is a trademark of Spotify AB, and this app isn't made or endorsed by Spotify.*
+*DanceHost user guide, version 0.87. Spotify is a trademark of Spotify AB, and this app isn't made or endorsed by Spotify.*

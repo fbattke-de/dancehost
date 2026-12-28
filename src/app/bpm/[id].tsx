@@ -1,5 +1,7 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormScroll } from '../../components/Keyboard';
+import { usePlayError } from '../../components/usePlayError';
 import { TempoPanel } from '../../components/TempoPanel';
 import { FlatList, Pressable, Text, View } from 'react-native';
 import { Sheet } from '../../components/Sheet';
@@ -132,6 +134,9 @@ const SongRow = React.memo(function SongRow({
     </Pressable>
   );
 });
+
+/** The panel below the list: as high as its content, less when the keyboard leaves no room. */
+const panel = { flexGrow: 0, flexShrink: 1 };
 
 type Order = 'list' | 'added' | 'updated' | 'asc' | 'desc';
 /** The orders that make sense with each filter (no bpm sorting for songs without one, etc.). */
@@ -270,6 +275,9 @@ export default function BpmScreen() {
   const active = pool?.find((t) => t.id === activeId) ?? null;
   const runTrack = run ? (pool?.find((t) => t.id === run.ids[run.idx]) ?? null) : null;
   const runNext = run ? (pool?.find((t) => t.id === run.ids[run.idx + 1]) ?? null) : null;
+  const playError = usePlayError(run ? 'tap Try again' : 'tap ▶ From 25%');
+  // Only for the song in the panel, not for one from before.
+  const problem = playError.uri === (runTrack ?? active)?.uri ? playError.error : null;
   const goTo = (ids: string[], idx: number) => {
     const t = pool?.find((x) => x.id === ids[idx]);
     if (!t) {
@@ -278,7 +286,7 @@ export default function BpmScreen() {
       return;
     }
     setRun({ ids, idx });
-    void party.playTrackAt(t.uri, Math.round(t.durationMs * 0.25));
+    playError.tried(t.uri, party.playTrackAt(t.uri, Math.round(t.durationMs * 0.25)));
   };
   const startRun = () => {
     setActiveId(null);
@@ -315,6 +323,7 @@ export default function BpmScreen() {
     <View style={styles.screen}>
       <Stack.Screen options={{ title: data.playlistName(id!) }} />
       <FlatList
+        style={{ flex: 1 }} // The panel below gets its height first.
         data={list}
         keyExtractor={(t, i) => `${t.id}:${i}`} // A playlist may hold a song twice.
         contentContainerStyle={[styles.content, { paddingBottom: active || run ? 24 : 24 }]}
@@ -453,84 +462,100 @@ export default function BpmScreen() {
       <View style={{ height: 0, zIndex: 5 }}>
         <UndoBar />
       </View>
+      {problem ? (
+        // Outside the panel, which may be scrolled.
+        <View style={{ paddingHorizontal: 14, paddingVertical: 8, gap: 8 }}>
+          <Banner text={problem} color={colors.danger} onClose={playError.clear} />
+          {run ? <Button small kind="secondary" title="Try again" onPress={() => goTo(run.ids, run.idx)} /> : null}
+        </View>
+      ) : null}
       {run && runTrack ? (
-        <TempoPanel
-          key={runTrack.id}
-          track={runTrack}
-          playing={!!pb?.isPlaying && pb.trackUri === runTrack.uri}
-          next
-          title={`▶ ${runTrack.name}`}
-          subtitle={`${runTrack.artists.join(', ')} · ${
-            pb?.trackUri === runTrack.uri ? formatMs(pb.progressMs) : '0:00'
-          } / ${formatMs(runTrack.durationMs)}`}
-          headerRight={
-            <View style={{ width: 96 }}>
-              <Text style={[styles.text, { textAlign: 'right', fontWeight: '700' }]}>
-                Song {run.idx + 1}/{run.ids.length}
-              </Text>
-              <View
-                style={{
-                  height: 3,
-                  backgroundColor: colors.cardAlt,
-                  borderRadius: 2,
-                  marginTop: 4,
-                }}
-              >
+        <FormScroll style={panel} bounces={false}>
+          <TempoPanel
+            key={runTrack.id}
+            track={runTrack}
+            playing={!!pb?.isPlaying && pb.trackUri === runTrack.uri}
+            next
+            title={`▶ ${runTrack.name}`}
+            subtitle={`${runTrack.artists.join(', ')} · ${
+              pb?.trackUri === runTrack.uri ? formatMs(pb.progressMs) : '0:00'
+            } / ${formatMs(runTrack.durationMs)}`}
+            headerRight={
+              <View style={{ width: 96 }}>
+                <Text style={[styles.text, { textAlign: 'right', fontWeight: '700' }]}>
+                  Song {run.idx + 1}/{run.ids.length}
+                </Text>
                 <View
                   style={{
                     height: 3,
+                    backgroundColor: colors.cardAlt,
                     borderRadius: 2,
-                    backgroundColor: colors.accent,
-                    width: `${
-                      pb?.trackUri === runTrack.uri ? Math.min(100, (pb.progressMs / runTrack.durationMs) * 100) : 0
-                    }%`,
+                    marginTop: 4,
+                  }}
+                >
+                  <View
+                    style={{
+                      height: 3,
+                      borderRadius: 2,
+                      backgroundColor: colors.accent,
+                      width: `${
+                        pb?.trackUri === runTrack.uri ? Math.min(100, (pb.progressMs / runTrack.durationMs) * 100) : 0
+                      }%`,
+                    }}
+                  />
+                </View>
+              </View>
+            }
+            onDone={() => {
+              finish(runTrack.id, 'done');
+              goTo(run.ids, run.idx + 1);
+            }}
+            onCancel={() => {
+              if (!results[runTrack.id]) finish(runTrack.id, 'skip');
+              goTo(run.ids, run.idx + 1);
+            }}
+            footer={
+              <View style={styles.row}>
+                <Button
+                  kind="secondary"
+                  title="⏮"
+                  disabled={run.idx === 0}
+                  onPress={() => goTo(run.ids, run.idx - 1)}
+                />
+                <Text numberOfLines={1} style={[styles.muted, { flex: 1, textAlign: 'center' }]}>
+                  {runNext ? `Next: ${runNext.name}` : 'Last song'}
+                </Text>
+                <Button
+                  kind="secondary"
+                  title="Stop"
+                  onPress={() => {
+                    setRun(null);
+                    void party.pause();
                   }}
                 />
               </View>
-            </View>
-          }
-          onDone={() => {
-            finish(runTrack.id, 'done');
-            goTo(run.ids, run.idx + 1);
-          }}
-          onCancel={() => {
-            if (!results[runTrack.id]) finish(runTrack.id, 'skip');
-            goTo(run.ids, run.idx + 1);
-          }}
-          footer={
-            <View style={styles.row}>
-              <Button kind="secondary" title="⏮" disabled={run.idx === 0} onPress={() => goTo(run.ids, run.idx - 1)} />
-              <Text numberOfLines={1} style={[styles.muted, { flex: 1, textAlign: 'center' }]}>
-                {runNext ? `Next: ${runNext.name}` : 'Last song'}
-              </Text>
-              <Button
-                kind="secondary"
-                title="Stop"
-                onPress={() => {
-                  setRun(null);
-                  void party.pause();
-                }}
-              />
-            </View>
-          }
-        />
+            }
+          />
+        </FormScroll>
       ) : active ? (
-        <TempoPanel
-          key={active.id}
-          track={active}
-          playing={!!pb?.isPlaying && pb.trackUri === active.uri}
-          onPlayFrom25={() => {
-            startedHere.current = active.uri;
-            void party.playTrackAt(active.uri, Math.round(active.durationMs * 0.25));
-          }}
-          onDone={() => setActiveId(null)}
-          onCancel={() => {
-            // Stop the music only if this panel started it (and it's still that song).
-            if (startedHere.current === active.uri && pb?.trackUri === active.uri) void party.pause();
-            startedHere.current = null;
-            setActiveId(null);
-          }}
-        />
+        <FormScroll style={panel} bounces={false}>
+          <TempoPanel
+            key={active.id}
+            track={active}
+            playing={!!pb?.isPlaying && pb.trackUri === active.uri}
+            onPlayFrom25={() => {
+              startedHere.current = active.uri;
+              playError.tried(active.uri, party.playTrackAt(active.uri, Math.round(active.durationMs * 0.25)));
+            }}
+            onDone={() => setActiveId(null)}
+            onCancel={() => {
+              // Stop the music only if this panel started it (and it's still that song).
+              if (startedHere.current === active.uri && pb?.trackUri === active.uri) void party.pause();
+              startedHere.current = null;
+              setActiveId(null);
+            }}
+          />
+        </FormScroll>
       ) : picked ? (
         <View
           style={[

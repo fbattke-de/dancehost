@@ -2,7 +2,8 @@ import { numberedName } from '../../engine/names';
 import type { RulesetEntry } from '../../engine/types';
 import { router } from 'expo-router';
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
+import { FormScroll } from '../../components/Keyboard';
 import { MixStrip, mixColors, targetColors } from '../../components/Blend';
 import { Sheet, SheetAction } from '../../components/Sheet';
 import { UndoBar } from '../../components/UndoBar';
@@ -187,7 +188,7 @@ export default function RulesScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: 100 }]}>
+      <FormScroll style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: 100 }]}>
         <View style={{ flexDirection: 'row', gap: 6 }}>
           {(['mixes', 'structures', 'blends'] as Tab[]).map((t) => (
             <Pressable
@@ -224,7 +225,7 @@ export default function RulesScreen() {
         ) : (
           shown
         )}
-      </ScrollView>
+      </FormScroll>
 
       <Pressable
         accessibilityLabel={`New ${WORD[kind]}`}
@@ -252,7 +253,7 @@ export default function RulesScreen() {
 
       <Sheet visible={!!menu} onClose={closeMenu}>
         {menu ? (
-          <ScrollView>
+          <>
             <Text style={[styles.title, { fontSize: 18 }]}>{menu.name}</Text>
             {renaming !== null ? (
               <>
@@ -312,7 +313,7 @@ export default function RulesScreen() {
                 />
               </>
             )}
-          </ScrollView>
+          </>
         ) : null}
       </Sheet>
     </View>

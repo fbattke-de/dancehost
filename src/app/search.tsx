@@ -152,6 +152,7 @@ function PlaylistList({ onPick }: { onPick: (p: PlaylistInfo) => void }) {
   return (
     <FlatList
       contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
       data={list}
       keyExtractor={(p) => p.id}
       ListHeaderComponent={
@@ -207,6 +208,7 @@ function PlaylistSongs({
     <View style={{ flex: 1 }}>
       <FlatList
         contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
         data={shown}
         keyExtractor={(t, i) => t.uri + i}
         ListHeaderComponent={

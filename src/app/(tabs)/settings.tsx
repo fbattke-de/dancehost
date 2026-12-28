@@ -1,6 +1,7 @@
 import { APP_VERSION } from '../../version';
 import React, { useState } from 'react';
-import { ScrollView, Switch, Text, View } from 'react-native';
+import { Switch, Text, View } from 'react-native';
+import { FormScroll } from '../../components/Keyboard';
 import { PlaylistPicker } from '../../components/PlaylistPicker';
 import { ManageTags } from '../../components/ManageTags';
 import { UndoBar } from '../../components/UndoBar';
@@ -28,7 +29,7 @@ export default function SettingsScreen() {
 
   return (
     <View style={styles.screen}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <FormScroll contentContainerStyle={styles.content}>
         <SectionTitle>Backup playlist</SectionTitle>
         <View style={styles.card}>
           <Text style={styles.text}>{st.backupPlaylistId ? data.playlistName(st.backupPlaylistId) : 'None'}</Text>
@@ -209,9 +210,9 @@ export default function SettingsScreen() {
         <View style={styles.card}>
           <Text style={styles.muted}>
             Export saves everything as one JSON file: settings, mixes, structures, blends, song tags, all parties and
-            plans, and all song tempos. Import replaces the settings, mixes, structures, blends and song tags on this
-            device. Parties and tempos from the file are added: a party that is on both keeps its newer version, and
-            tempos you set, tapped or confirmed here are kept.
+            plans, all song tempos, and the songs you skipped in Find new songs. Import replaces the settings, mixes,
+            structures, blends and song tags on this device. Parties, tempos and skipped songs from the file are added:
+            a party that is on both keeps its newer version, and tempos you set, tapped or confirmed here are kept.
           </Text>
           <View style={styles.row}>
             <Button
@@ -376,7 +377,7 @@ export default function SettingsScreen() {
             setPicking(false);
           }}
         />
-      </ScrollView>
+      </FormScroll>
       <UndoBar />
     </View>
   );

@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Modal, Platform, ScrollView, Text, View } from 'react-native';
+import { Modal, Platform, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GuideView } from '../guide/GuideView';
 import { useAuth } from '../state/auth';
 import { APP_VERSION } from '../version';
+import { FormScroll } from './Keyboard';
 import { ClientIdEditor } from './ClientIdEditor';
 import { Button, colors, styles } from './ui';
 
@@ -33,7 +34,7 @@ export function LoginScreen() {
   };
 
   return (
-    <ScrollView
+    <FormScroll
       style={{ flex: 1, backgroundColor: colors.bg }}
       contentContainerStyle={[styles.center, { flexGrow: 1, flex: undefined }]}
     >
@@ -82,6 +83,6 @@ export function LoginScreen() {
           </SafeAreaView>
         </Modal>
       ) : null}
-    </ScrollView>
+    </FormScroll>
   );
 }

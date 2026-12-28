@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 import { refreshToken } from '../src/lib/auth';
-import { PlaylistIncomplete, SpotifyClient, SpotifyError } from '../src/lib/spotify';
+import { PlaylistIncomplete, playlistIdIn, SpotifyClient, SpotifyError } from '../src/lib/spotify';
 
 type Answer = (url: string, init: any) => Response | Promise<Response>;
 let answer: Answer;
@@ -140,4 +140,116 @@ test('putting copies back is tried again without adding one twice', async () => 
   }
   await job;
   assert.deepEqual(now, start);
+});
+
+/** A playlist that takes songs at its end; lost: so many adds arrive without an answer, down: so many get lost. */
+function growing(ids: string[], { lost = 0, down = 0, refuse = 0 } = {}) {
+  const now = [...ids];
+  let adds = 0;
+  answer = (_, init) => {
+    const body = init.body ? JSON.parse(init.body) : null;
+    if (init.method === 'POST') {
+      adds++;
+      if (refuse && adds === refuse) return json({ error: { message: 'No' } }, 403);
+      if (down-- > 0) throw new Error('offline');
+      const added = body.uris.map((u: string) => u.split(':')[2]);
+      now.splice(body.position ?? now.length, 0, ...added);
+      if (lost-- > 0) throw new Error('no answer');
+    } else if (init.method === 'DELETE') {
+      const gone = body.items.map((i: { uri: string }) => i.uri.split(':')[2]);
+      for (let i = now.length; i--;) if (gone.includes(now[i])) now.splice(i, 1);
+    } else return json({ items: now.map((id) => ({ item: { id } })), next: null });
+    return json({});
+  };
+  return now;
+}
+/** Runs a request while time passes. */
+async function passing<T>(p: Promise<T>): Promise<T> {
+  let over = false;
+  const done = () => void (over = true);
+  p.then(done, done);
+  while (!over) {
+    await new Promise((r) => setImmediate(r));
+    mock.timers.tick(500);
+  }
+  return p;
+}
+const numbers = Array.from({ length: 250 }, (_, i) => `n${i}`);
+
+test('songs are added at the end in batches of 100', async () => {
+  const now = growing(['old']);
+  await client().addSongs('p', numbers, {}, ['old']);
+  assert.deepEqual(now, ['old', ...numbers]);
+  assert.equal(sent.filter((s) => s.startsWith('POST')).length, 3);
+});
+
+test('songs that arrived without an answer are not added twice', async () => {
+  const now = growing(['old'], { lost: 1 });
+  await passing(client().addSongs('p', numbers, {}, ['old']));
+  assert.deepEqual(now, ['old', ...numbers]);
+  const again = growing(['old', 'n1'], { down: 1 });
+  await passing(client().addSongs('p', ['n1', 'n2'], { n1: 1 }, ['old', 'n1']));
+  assert.deepEqual(again, ['old', 'n1', 'n1', 'n2'], 'one more copy of a song that was there');
+});
+
+test('after a refusal, trying again adds only the rest', async () => {
+  const now = growing([], { refuse: 2 });
+  await assert.rejects(client().addSongs('p', numbers, {}, []), SpotifyError);
+  assert.equal(now.length, 100);
+  await client().addSongs('p', numbers, {}, now);
+  assert.deepEqual(now, numbers);
+});
+
+test('taking added songs out leaves the copies that were there before', async () => {
+  const now = growing(['a', 'b', 'c', 'x', 'b']);
+  await client().takeOut('p', ['x', 'b', 'gone'], { b: 1 });
+  assert.deepEqual(now, ['a', 'b', 'c']);
+});
+
+test('all rows of a playlist: greyed-out songs and local files are marked, playlistTracks leaves them out', async () => {
+  const t = (id: string, extra = {}) => ({
+    type: 'track',
+    id,
+    uri: `spotify:track:${id}`,
+    name: id,
+    artists: [],
+    ...extra,
+  });
+  const local = {
+    type: 'track',
+    id: null,
+    uri: 'spotify:local:x',
+    name: 'File',
+    is_local: true,
+    artists: [{ name: 'A' }],
+  };
+  answer = () =>
+    json({ items: [{ item: t('a') }, { item: t('b', { is_playable: false }) }, { item: local }, { item: null }] });
+  const rows = await client().playlistRows('p');
+  assert.deepEqual(
+    rows.map((r) => [r.track.name, r.playable]),
+    [
+      ['a', true],
+      ['b', false],
+      ['File', false],
+    ],
+  );
+  assert.deepEqual(
+    (await client().playlistTracks('p')).map((x) => x.id),
+    ['a'],
+  );
+});
+
+test('playlist links and URIs are recognized', () => {
+  const id = '3cEYpjA9oz9GiPac4AsH4n';
+  for (const text of [
+    `https://open.spotify.com/playlist/${id}`,
+    ` https://open.spotify.com/intl-de/playlist/${id}?si=abc123&pi=x `,
+    `open.spotify.com/playlist/${id}/`,
+    `https://open.spotify.com/user/zoe/playlist/${id}`,
+    `spotify:playlist:${id}`,
+  ])
+    assert.equal(playlistIdIn(text), id, text);
+  for (const text of ['swing social', `https://open.spotify.com/track/${id}`, `https://evil.com/playlist/${id}`, id])
+    assert.equal(playlistIdIn(text), null, text);
 });

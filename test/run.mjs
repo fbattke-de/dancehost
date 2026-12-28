@@ -9,6 +9,7 @@ import { build } from 'esbuild';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(here);
 const stubs = path.join(here, 'stubs.ts');
+const icons = path.join(here, 'icons.ts');
 const native =
   /^(react-native|react-native-safe-area-context|expo|expo-router|expo-keep-awake|expo-secure-store|expo-auth-session|expo-web-browser|react-native-background-actions|@react-native-async-storage\/async-storage)$/;
 
@@ -28,7 +29,15 @@ try {
     logLevel: 'warning',
     outExtension: { '.js': '.cjs' },
     external: ['react', 'react/jsx-runtime', 'react-test-renderer'],
-    plugins: [{ name: 'stubs', setup: (b) => b.onResolve({ filter: native }, () => ({ path: stubs })) }],
+    plugins: [
+      {
+        name: 'stubs',
+        setup: (b) => {
+          b.onResolve({ filter: native }, () => ({ path: stubs }));
+          b.onResolve({ filter: /^@expo\/vector-icons/ }, () => ({ path: icons }));
+        },
+      },
+    ],
   });
   const files = readdirSync(out).map((f) => path.join(out, f));
   status = spawnSync(

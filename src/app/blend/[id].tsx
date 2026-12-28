@@ -1,6 +1,7 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
+import { FormScroll } from '../../components/Keyboard';
 import { BlendChart, BlendLegend, MixStrip, mixColors, targetColors } from '../../components/Blend';
 import { Sheet } from '../../components/Sheet';
 import { Button, colors, confirm, Field, IconButton, styles } from '../../components/ui';
@@ -172,7 +173,7 @@ function BlendEditor() {
 
   return (
     <View style={styles.screen}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <FormScroll contentContainerStyle={styles.content}>
         <Stack.Screen options={{ title: existing ? 'Edit blend' : 'New blend' }} />
         <Field value={draft.name} onChangeText={rename} placeholder="Blend name" />
 
@@ -273,7 +274,7 @@ function BlendEditor() {
         ) : null}
 
         <Sheet visible={picker !== null} onClose={() => setPicker(null)}>
-          <ScrollView>
+          <>
             <Text style={[styles.title, { fontSize: 18, marginBottom: 10 }]}>
               {picker === 'add' ? 'Add keyframe' : 'Use for this keyframe'}
             </Text>
@@ -320,9 +321,9 @@ function BlendEditor() {
                 />
               </>
             ) : null}
-          </ScrollView>
+          </>
         </Sheet>
-      </ScrollView>
+      </FormScroll>
       <UndoBar />
       {guard.question}
     </View>

@@ -35,7 +35,9 @@ interface PartyValue {
   previewStep: (d: 1 | -1, at?: number) => Promise<void>;
   previewToggle: () => Promise<void>;
   /** Plays any song, starting at positionMs (direct connection on Android/iOS when available). */
-  playTrackAt: (uri: string, positionMs: number) => Promise<void>;
+  playTrackAt: (uri: string, positionMs: number) => Promise<boolean>;
+  /** Moves to a position in the song that plays. False (and `error` set) when that failed. */
+  jumpTo: (positionMs: number) => Promise<boolean>;
   previewStop: () => Promise<void>;
   /** 'direct': the Android/iOS app controls the Spotify app on the phone; 'online': through the internet. */
   playerMode: PlayerMode;
@@ -1093,15 +1095,26 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
         const target = key ? previewNeighbour(key, d) : P.allItems(partyRef.current)[0];
         if (target) await previewPlay(target.key, at);
       }),
-    playTrackAt: (uri, positionMs) =>
-      guarded(async () => {
+    playTrackAt: async (uri, positionMs) => {
+      let there = false;
+      await guarded(async () => {
         // The live party waits: it must not take this song for the end of its own.
         if (previewRef.current.key) setPreview(null, null);
         forgetPlayback();
         single.current = uri;
         oursAt.current = Date.now();
-        await player.play(uri, deviceRef.current, setDeviceId, recentlyPlaying(), positionMs);
-      }),
+        there = await player.play(uri, deviceRef.current, setDeviceId, recentlyPlaying(), positionMs);
+      });
+      return there;
+    },
+    jumpTo: async (positionMs) => {
+      let done = false;
+      await guarded(async () => {
+        await player.jump(positionMs, deviceRef.current);
+        done = true;
+      });
+      return done;
+    },
     previewToggle: () =>
       guarded(async () => {
         const items = P.allItems(partyRef.current);

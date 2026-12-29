@@ -12,10 +12,12 @@ export interface PlaylistInfo {
   collaborative?: boolean;
 }
 
-/** The two playlists chosen last in Find new songs. The source may be somebody else's, so all of it is kept. */
+/** What was chosen last in Find new songs. The source may be somebody else's, so all of it is kept. */
 export interface LastChosen {
   source: PlaylistInfo | null;
   targetId: string | null;
+  /** Songs start at the beginning instead of 25 % in. Missing: never changed. */
+  fromStart?: boolean;
 }
 
 export interface Device {

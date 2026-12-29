@@ -224,7 +224,7 @@ test('everything the user made is in the export, and comes back on a new phone',
     data.addTagToCatalog('mine');
     data.updateSettings({ lookahead: 7 });
     data.updateNewSongs(() => ({ skips: { t: ['k'] }, pairs: { 's>t': open } }));
-    data.updateNewSongsLast(() => ({ source, targetId: 't' }));
+    data.updateNewSongsLast(() => ({ source, targetId: 't', fromStart: true }));
     data.updateDupAnswers(() => ({ 'a|b': 'different' }));
     data.updateDupSkip(() => ['p']);
   });
@@ -272,7 +272,7 @@ test('everything the user made is in the export, and comes back on a new phone',
   });
   assert.deepEqual(data.dupAnswers, { 'a|b': 'same', 'x|y': 'same' });
   assert.deepEqual(data.dupSkip, ['q', 'p']);
-  assert.deepEqual(data.newSongsLast, { source, targetId: 'here' });
+  assert.deepEqual(data.newSongsLast, { source, targetId: 'here', fromStart: true });
   await go(back);
   assert.deepEqual([data.dupSkip, data.newSongsLast.source], [['q'], null]);
 });

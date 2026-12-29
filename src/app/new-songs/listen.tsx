@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Image, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Banner, Button, colors, Loading, notify, styles } from '../../components/ui';
+import { POLL_MS, SWITCH_EARLY_MS } from '../../engine/follow';
+import { choiceOf, songEnded, type Playing } from '../../engine/newSongs';
 import type { Track } from '../../engine/types';
 import { noDevice } from '../../lib/errors';
 import { useNewSongs } from '../../state/newSongs';
@@ -11,6 +13,10 @@ import { useParty } from '../../state/party';
 
 /** A second tap this soon after the last one was meant for the song before. */
 const DOUBLE_TAP_MS = 400;
+/** Copy or Skip this soon after a song ended by itself was meant for that song. */
+const LATE_TAP_MS = 1_000;
+/** Where a song starts, unless it is to play from its beginning. */
+const QUARTER = 0.25;
 /** So long after a song was started, Spotify may still report the one before. */
 const STARTING_MS = 6_000;
 
@@ -84,9 +90,10 @@ function ForwardButton({
 
 /**
  * Plays the songs of the round one after another. A party waits meanwhile, as in tap through.
- * ended: the song has played to its end. position: for the bar.
+ * from: where the song starts (0 to 1). onEnd: it has played to its end; false if nothing follows.
+ * ended: the last song has played to its end. position: for the bar.
  */
-function useRoundPlayer(track: Track | null, round: string) {
+function useRoundPlayer(track: Track | null, round: string, from: number, onEnd: () => boolean) {
   const party = useParty();
   const pb = party.playback;
   const [ended, setEnded] = useState(false);
@@ -105,17 +112,34 @@ function useRoundPlayer(track: Track | null, round: string) {
   /** The jumps under way, and where the next one goes. While a song starts, that waits here. */
   const jumping = useRef<Promise<void> | null>(null);
   const jumpNext = useRef<number | null>(null);
-  /** Where the current song was at the last check. */
-  const seen = useRef<{ uri: string; leftMs: number; at: number } | null>(null);
+  /** The current song while it plays, and the timer that goes on right before Spotify would. */
+  const seen = useRef<Playing | null>(null);
+  const endTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const watch = (s: Playing | null) => {
+    if (endTimer.current) clearTimeout(endTimer.current);
+    endTimer.current = null;
+    seen.current = s;
+    const left = s ? s.endsAt - Date.now() : Infinity;
+    if (left < POLL_MS + 1_500) endTimer.current = setTimeout(() => finish(true), Math.max(0, left - SWITCH_EARLY_MS));
+  };
   const now = useRef(party);
+  const goOn = useRef(onEnd);
   useEffect(() => {
     now.current = party;
+    goOn.current = onEnd;
   });
+  /** The song is over: the next one starts, or nothing does. */
+  const finish = (playing: boolean) => {
+    watch(null);
+    if (goOn.current()) return;
+    setEnded(true);
+    if (playing) void now.current.pause();
+  };
 
   const play = (t: Track, from: number) => {
     setEnded(false);
     mine.current.add(t.uri);
-    seen.current = null;
+    watch(null);
     const at = Date.now();
     const ms = Math.round(t.durationMs * from);
     // The bar waits there until the song has started.
@@ -143,6 +167,7 @@ function useRoundPlayer(track: Track | null, round: string) {
       if (target === null) {
         sent.current.done = true;
         put(begun);
+        watch({ uri: t.uri, endsAt: begun.at + t.durationMs - ms, durationMs: t.durationMs });
       } else {
         // Tapped Forward while the song was starting: now it can go.
         sent.current = { ms: target, at: begun.at, done: false };
@@ -160,8 +185,12 @@ function useRoundPlayer(track: Track | null, round: string) {
         const order = sent.current;
         jumpNext.current = null;
         const ok = await now.current.jumpTo(target);
-        if (ok) order.done = true;
-        else if (jumpNext.current === null && sent.current === order) {
+        if (ok) {
+          order.done = true;
+          const { uri, moving } = place.current;
+          if (track && uri === track.uri && moving && jumpNext.current === null)
+            watch({ uri, endsAt: Date.now() + track.durationMs - target, durationMs: track.durationMs });
+        } else if (jumpNext.current === null && sent.current === order) {
           // Not moved: back to where the song still is. The next check says it exactly.
           sent.current = { ms: 0, at: 0, done: true };
           put(back);
@@ -181,7 +210,7 @@ function useRoundPlayer(track: Track | null, round: string) {
     put({ ...from, ms: to, at });
     jumpNext.current = to;
     if (from.starting) return;
-    seen.current = null;
+    watch(null);
     sent.current = { ms: to, at, done: false };
     send(from);
   };
@@ -191,6 +220,7 @@ function useRoundPlayer(track: Track | null, round: string) {
     if (!at) return;
     last.current.at = 0;
     jumpNext.current = null;
+    watch(null);
     const starting = Date.now() - at < STARTING_MS;
     if (starting) await start;
     const { playback, error, pause } = now.current;
@@ -199,27 +229,36 @@ function useRoundPlayer(track: Track | null, round: string) {
   };
 
   useEffect(() => {
-    if (track) play(track, 0.25);
+    if (track) play(track, from);
     else void stop();
     // Once per song of the round, also when going back to one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [round]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => () => void stop(), []);
 
-  // At the end of a song Spotify may go on with something else. Nothing is decided for the user.
+  /** Just after a start or jump, a report can still be from before it. */
+  const outdated = (progressMs: number, at: number) => {
+    const { ms, at: sentAt, done } = sent.current;
+    const since = at - sentAt;
+    return since < STARTING_MS && !(done && progressMs > ms - 3_000 && progressMs < ms + since + 1_000);
+  };
+
+  // At the end of a song Spotify may stop, start it again or go on with something else.
   const uri = track?.uri;
+  const length = track?.durationMs ?? 0;
   useEffect(() => {
+    const at = Date.now();
     if (!uri || !pb) return;
-    if (pb.trackUri === uri && pb.isPlaying) {
-      seen.current = { uri, leftMs: pb.durationMs - pb.progressMs, at: Date.now() };
-      return;
-    }
-    const s = seen.current;
-    if (!s || s.uri !== uri || Date.now() - last.current.at < STARTING_MS) return;
-    if (s.leftMs - (Date.now() - s.at) > 3_000) return; // Paused, or the user chose another song in Spotify.
-    seen.current = null;
-    setEnded(true);
-    if (pb.isPlaying) void now.current.pause();
+    if (seen.current && at - last.current.at >= STARTING_MS && songEnded(seen.current, pb, at))
+      return finish(pb.isPlaying);
+    const durationMs = pb.durationMs || length;
+    if (pb.trackUri === uri && outdated(pb.progressMs, at)) return;
+    if (pb.trackUri === uri && pb.isPlaying) watch({ uri, endsAt: at + durationMs - pb.progressMs, durationMs });
+    // Paused, or the user chose another song in Spotify. (Just after a start, it is the song before.)
+    else if (pb.trackUri === uri || at - last.current.at >= STARTING_MS) watch(null);
+    // Once per check.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uri, pb]);
 
   useEffect(() => {
@@ -233,10 +272,7 @@ function useRoundPlayer(track: Track | null, round: string) {
         put({ uri, ms: msAt(p, at), at, moving: false });
       return;
     }
-    // Just after a start or jump, a report can still be from before it.
-    const { ms, at: sentAt, done } = sent.current;
-    const since = at - sentAt;
-    if (since < STARTING_MS && !(done && pb.progressMs > ms - 3_000 && pb.progressMs < ms + since + 1_000)) return;
+    if (outdated(pb.progressMs, at)) return;
     put({ uri, ms: pb.progressMs, at, moving: pb.isPlaying });
   }, [uri, pb]);
 
@@ -244,7 +280,7 @@ function useRoundPlayer(track: Track | null, round: string) {
   let shown = NO_SONG;
   if (track && ended) shown = { uri: track.uri, ms: track.durationMs, at: 0, moving: false };
   else if (track && position.uri !== track.uri)
-    shown = { uri: track.uri, ms: track.durationMs * 0.25, at: 0, moving: false, starting: true };
+    shown = { uri: track.uri, ms: track.durationMs * from, at: 0, moving: false, starting: true };
   else if (track) shown = position;
   return {
     ended,
@@ -329,6 +365,100 @@ function BigButton({
   );
 }
 
+/**
+ * Where the next songs start after Copy, Skip or Go back: at the start, or 25 % in. A tap anywhere switches.
+ * The two choices are below each other. Where the label doesn't fit above them, it goes to their left.
+ */
+function StartSwitch({ fromStart, small, onChange }: { fromStart: boolean; small: boolean; onChange: () => void }) {
+  const { fontScale } = useWindowDimensions();
+  const [height, setHeight] = useState(small ? 70 : 140);
+  const scale = Math.min(fontScale, 1.4);
+  const line = 1.35 * scale;
+  const labelSize = 16;
+  // Around the label and the track: 8 + 8 at the edges, 6 between them. The track has 3 + 3 inside.
+  const above = height - 22 - labelSize * line - 6;
+  const beside = above < 2 * (13 * line + 6);
+  const partHeight = Math.max(12, Math.min(34, (beside ? height - 12 - 6 : above) / 2));
+  const fontSize = Math.min(beside ? 13 : 14, partHeight / line);
+  const part = (label: string, on: boolean) => (
+    <View
+      style={{
+        height: partHeight,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: 9,
+        paddingHorizontal: 5,
+        backgroundColor: on ? colors.auto : 'transparent',
+      }}
+    >
+      <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={1.4}
+        style={{ color: on ? colors.accentText : colors.muted, fontSize, fontWeight: '700' }}
+      >
+        {label}
+      </Text>
+    </View>
+  );
+  return (
+    <Pressable
+      role="switch"
+      aria-checked={fromStart}
+      aria-label={`Jump in at: ${fromStart ? 'Start' : '25%'}`}
+      onPress={onChange}
+      onLayout={(e) => setHeight(e.nativeEvent.layout.height)}
+      style={({ pressed }) => ({
+        flex: 1,
+        minHeight: 0,
+        borderRadius: 16,
+        backgroundColor: colors.cardAlt,
+        // As in BigButton, so that both columns are divided alike.
+        padding: 8,
+        overflow: 'hidden',
+        opacity: pressed ? 0.75 : 1,
+      })}
+    >
+      <View
+        style={{
+          position: 'absolute',
+          top: 0,
+          bottom: 0,
+          left: 8,
+          right: 8,
+          flexDirection: beside ? 'row' : 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: beside ? 8 : 6,
+        }}
+      >
+        <Text
+          numberOfLines={beside ? 2 : 1}
+          maxFontSizeMultiplier={1.4}
+          style={{
+            color: colors.text,
+            fontSize: beside ? Math.min(15, (height - 8) / 2 / line) : labelSize,
+            fontWeight: '700',
+            textAlign: 'center',
+          }}
+        >
+          {beside ? 'Jump\nin at' : 'Jump in at'}
+        </Text>
+        <View
+          style={{
+            ...(beside ? { flex: 1, minWidth: 0 } : { width: '100%' }),
+            padding: 3,
+            borderRadius: 12,
+            backgroundColor: colors.bg,
+          }}
+        >
+          {part('Start', fromStart)}
+          {part('25%', !fromStart)}
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
 /** One new song after another: copy it, skip it, go back or hear it from the start. */
 export default function ListenScreen() {
   const ns = useNewSongs();
@@ -337,7 +467,18 @@ export default function ListenScreen() {
   const { height } = useWindowDimensions();
   const { round, target, open } = ns;
   const item = round?.songs[round.index] ?? null;
-  const { ended, position, forward, dropJump, restart } = useRoundPlayer(item?.track ?? null, `${round?.index}`);
+  const endedAt = useRef(0);
+  const { ended, position, forward, dropJump, restart } = useRoundPlayer(
+    item?.track ?? null,
+    `${round?.index}`,
+    // Nobody chose anything for the song before: the next one plays in full.
+    round?.played || ns.fromStart ? 0 : QUARTER,
+    () => {
+      const on = ns.pass();
+      if (on) endedAt.current = Date.now();
+      return on;
+    },
+  );
   const lastTap = useRef(0);
 
   // Opened by its address, or after a reload: the start screen offers to continue.
@@ -364,7 +505,7 @@ export default function ListenScreen() {
   const { index, songs, before } = round;
   const total = before + songs.length;
   const number = Math.min(before + index + 1, total);
-  const choice = open[index]?.what;
+  const choice = choiceOf(open, item?.track);
   const adding = ns.waiting;
   const skipped = open.filter((d) => d.what === 'skip').length;
   const icon = height < 560 ? 40 : height < 700 ? 60 : 84;
@@ -379,6 +520,13 @@ export default function ListenScreen() {
     lastTap.current = now;
     fn();
   };
+  /** A tap just after the song ended by itself is for that song. */
+  const choose = (what: 'copy' | 'skip') =>
+    once(() => {
+      const late = Date.now() - endedAt.current < LATE_TAP_MS;
+      endedAt.current = 0;
+      ns.choose(what, late);
+    });
   const end = async () => {
     going.current = true;
     dropJump();
@@ -435,7 +583,7 @@ export default function ListenScreen() {
               fg={colors.accentText}
               size={icon}
               disabled={!item}
-              onPress={once(() => ns.choose('copy'))}
+              onPress={choose('copy')}
             />
             <BigButton
               icon="skip-next"
@@ -450,19 +598,23 @@ export default function ListenScreen() {
               bg={colors.padPressed}
               size={icon}
               disabled={!item}
-              onPress={once(() => ns.choose('skip'))}
+              onPress={choose('skip')}
             />
           </View>
           <View style={{ flex: 1, minHeight: 0, flexDirection: 'row', gap: 8 }}>
-            {/* In a View like the pair beside it, so both columns are equally wide. */}
-            <View style={{ flex: 1, minHeight: 0 }}>
+            <View style={{ flex: 1, minHeight: 0, gap: 8 }}>
               <BigButton
                 icon="skip-previous"
                 title="Go back"
                 bg={colors.cardAlt}
-                size={icon}
+                size={half}
                 disabled={index === 0}
                 onPress={once(ns.back)}
+              />
+              <StartSwitch
+                fromStart={ns.fromStart}
+                small={height < 700}
+                onChange={() => ns.setFromStart(!ns.fromStart)}
               />
             </View>
             <View style={{ flex: 1, minHeight: 0, gap: 8 }}>

@@ -274,3 +274,28 @@ test('export files: round trip, damaged parts left out, merged with what is here
   const mine = N.mergeNewSongs(s.state, { skips: {}, pairs: { 'S>T': { ...s.pair, at: 99, open: [] } } });
   assert.equal(mine.pairs['S>T'], s.pair);
 });
+
+test('songEnded: the end, a crossfade and a repeat; not a pause or a change before it', () => {
+  const song = { uri: 'a', endsAt: 100_000, durationMs: 60_000 };
+  const at = (now: number, trackUri: string | null, isPlaying: boolean, progressMs: number) =>
+    N.songEnded(song, { trackUri, isPlaying, progressMs }, now);
+  assert.equal(at(100_500, 'a', false, 0), true, 'stopped');
+  assert.equal(at(100_500, 'a', false, 60_000), true);
+  assert.equal(at(101_000, 'b', true, 1_000), true, 'something else follows');
+  assert.equal(at(99_000, 'b', true, 3_000), true, 'crossfade');
+  assert.equal(at(900_000, 'b', true, 5_000), true, 'noticed late');
+  assert.equal(at(101_000, 'a', true, 900), true, 'repeats');
+  assert.equal(at(101_000, 'a', false, 50_000), false, 'paused');
+  assert.equal(at(80_000, 'a', false, 0), false, 'moved to the start and paused');
+  assert.equal(at(101_000, 'b', true, 20_000), false, 'another song since long before the end');
+  assert.equal(at(80_000, 'b', true, 1_000), false);
+  assert.equal(at(100_800, 'a', true, 59_400), false, 'plays a little longer');
+  assert.equal(at(130_000, 'a', true, 40_000), false, 'moved back');
+});
+
+test('an export keeps songs left undecided, and nothing damaged', () => {
+  const pair = { at: 1, done: 1, place: null, putBack: [], open: [], carried: [] };
+  const read = (passed: unknown) => N.parseNewSongs({ skips: {}, pairs: { 'a>b': { ...pair, passed } } })!.pairs['a>b'];
+  assert.deepEqual(read(['x', 5]), { ...pair, passed: ['x'] });
+  assert.deepEqual(read([]), pair);
+});

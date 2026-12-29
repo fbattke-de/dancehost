@@ -470,11 +470,16 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           ),
         );
       if (b.newSongsLast) {
-        const { source, targetId } = b.newSongsLast;
+        const { source, targetId, fromStart } = b.newSongsLast;
         undos.push(
           changeWithUndo(
             updateNewSongsLast,
-            (prev) => ({ source: prev.source ?? source, targetId: prev.targetId ?? targetId }),
+            (prev) => ({
+              ...(fromStart === undefined ? {} : { fromStart }),
+              ...prev,
+              source: prev.source ?? source,
+              targetId: prev.targetId ?? targetId,
+            }),
             (now, before, after) => (now === after ? before : now),
           ),
         );

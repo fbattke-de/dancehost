@@ -1,11 +1,13 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  choiceOf,
   chosen,
   comparePlaylists,
   decide,
   endRound,
   look,
   pairId,
+  passBy,
   restoreRound,
   setPutBack,
   setSending,
@@ -32,10 +34,13 @@ export interface RoundResult {
   /** Chosen, but somebody had added them to the target meanwhile. */
   already: number;
   skipped: number;
-  /** Songs of the round not listened to. */
+  /** Songs of the round without a choice. */
   left: number;
   options: Options;
 }
+
+/** The round, and where it is. played: the song before ended by itself, so this one plays from its beginning. */
+type Listening = Round & { index: number; played?: boolean };
 
 interface NewSongsValue {
   source: PlaylistInfo | null;
@@ -54,11 +59,17 @@ interface NewSongsValue {
   putBack: (songId: string, on: boolean) => void;
 
   start: (options: Options) => void;
-  round: (Round & { index: number }) | null;
-  /** What was chosen in this round, by its songs, and the songs that will be added. */
+  round: Listening | null;
+  /** Songs start at the beginning instead of 25 % in. */
+  fromStart: boolean;
+  setFromStart: (on: boolean) => void;
+  /** What was chosen in this round, and the songs that will be added. */
   open: Decided[];
   waiting: number;
-  choose: (what: Decided['what']) => void;
+  /** Decides the current song and goes on. before: decides the song before it instead, and stays. */
+  choose: (what: Decided['what'], before?: boolean) => void;
+  /** The song ended without a choice: goes on to the next one. False after the last one. */
+  pass: () => boolean;
   back: () => void;
   /** The listening screen closes. All choices are kept. */
   leave: () => void;
@@ -84,7 +95,7 @@ export function NewSongsProvider({ children }: { children: React.ReactNode }) {
   const [rows, setRows] = useState<Record<string, { list: PlaylistRow[]; at: number }>>({});
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [round, setRound] = useState<(Round & { index: number }) | null>(null);
+  const [round, setRound] = useState<Listening | null>(null);
   const [ending, setEnding] = useState(false);
   const [result, setResult] = useState<RoundResult | null>(null);
   const undoId = useRef<number | null>(null);
@@ -245,16 +256,28 @@ export function NewSongsProvider({ children }: { children: React.ReactNode }) {
       setRound({ ...next.round, index: next.state.pairs[id].open.length });
     },
     round,
+    fromStart: !!last.fromStart,
+    setFromStart: (on) => setLast((prev) => ({ ...prev, fromStart: on })),
     open: pair?.open ?? [],
     waiting: chosen(pair).length,
-    choose: (what) => {
-      if (!round || !found || ending || round.index >= round.songs.length) return;
+    choose: (what, before = false) => {
+      const index = round ? round.index - (before ? 1 : 0) : -1;
+      if (!round?.songs[index] || !found || ending) return;
       const now = Date.now();
-      update((prev) => decide(prev, found.comparison, round, round.index, what, now));
-      setRound({ ...round, index: round.index + 1 });
+      update((prev) => decide(prev, found.comparison, round, index, what, now));
+      if (!before) setRound({ ...round, index: index + 1, played: false });
+    },
+    pass: () => {
+      if (!round || ending || round.index >= round.songs.length - 1) return false;
+      const now = Date.now();
+      if (!choiceOf(pair?.open ?? [], round.songs[round.index].track))
+        update((prev) => passBy(prev, round, round.index, now));
+      // Only from this song: a tap may have moved on in the same moment.
+      setRound((r) => (r === round ? { ...round, index: round.index + 1, played: true } : r));
+      return true;
     },
     back: () => {
-      if (round && !ending && round.index > 0) setRound({ ...round, index: round.index - 1 });
+      if (round && !ending && round.index > 0) setRound({ ...round, index: round.index - 1, played: false });
     },
     leave: () => setRound(null),
     end,
@@ -262,6 +285,12 @@ export function NewSongsProvider({ children }: { children: React.ReactNode }) {
     result,
   };
   return <Context.Provider value={value}>{children}</Context.Provider>;
+}
+
+/** The songs just added to this playlist with End & add, for the tempo screen. */
+export function useJustAdded(playlistId: string | undefined): Track[] | null {
+  const r = useContext(Context)?.result;
+  return r && r.target.id === playlistId ? r.added : null;
 }
 
 export function useNewSongs(): NewSongsValue {

@@ -63,7 +63,11 @@ export function mergeParties(mine: PartyState[], theirs: PartyState[], keep: (st
 
 function parseLastChosen(v: unknown): LastChosen | undefined {
   if (!v || typeof v !== 'object') return undefined;
-  const { source, targetId } = v as { source?: Partial<PlaylistInfo> | null; targetId?: unknown };
+  const { source, targetId, fromStart } = v as {
+    source?: Partial<PlaylistInfo> | null;
+    targetId?: unknown;
+    fromStart?: unknown;
+  };
   const isText = (x: unknown): x is string => typeof x === 'string';
   const ok = !!source && [source.id, source.name, source.ownerId, source.ownerName].every(isText);
   return {
@@ -71,6 +75,7 @@ function parseLastChosen(v: unknown): LastChosen | undefined {
       ? ({ ...source, trackCount: Number.isFinite(source.trackCount) ? source.trackCount : 0 } as PlaylistInfo)
       : null,
     targetId: isText(targetId) && targetId ? targetId : null,
+    ...(typeof fromStart === 'boolean' ? { fromStart } : {}),
   };
 }
 

@@ -1,4 +1,4 @@
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FormScroll } from '../../components/Keyboard';
 import { usePlayError } from '../../components/usePlayError';
@@ -21,6 +21,7 @@ import {
 } from '../../lib/bpm';
 import { formatMs } from '../../lib/format';
 import { useData } from '../../state/data';
+import { useJustAdded } from '../../state/newSongs';
 import { useParty } from '../../state/party';
 import { offerUndo } from '../../state/undo';
 
@@ -140,8 +141,9 @@ const panel = { flexGrow: 0, flexShrink: 1 };
 
 type Order = 'list' | 'added' | 'updated' | 'asc' | 'desc';
 /** The orders that make sense with each filter (no bpm sorting for songs without one, etc.). */
-type Show = 'all' | 'missing' | 'unconfirmed' | 'untagged';
+type Show = 'added' | 'all' | 'missing' | 'unconfirmed' | 'untagged';
 const ORDERS: Record<Show, readonly Order[]> = {
+  added: ['list', 'asc', 'desc'],
   missing: ['list', 'added'],
   untagged: ['list', 'added', 'asc', 'desc'],
   unconfirmed: ['list', 'asc', 'desc'],
@@ -154,7 +156,10 @@ const ORDERS: Record<Show, readonly Order[]> = {
  * Everything is stored on the device.
  */
 export default function BpmScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, added: fromAdded } = useLocalSearchParams<{ id: string; added?: string }>();
+  // Opened from the end of Find new songs: only the songs added there, tap through starts by itself.
+  const result = useJustAdded(id);
+  const [justAdded] = useState(fromAdded ? result : null);
   const data = useData();
   const party = useParty();
   const [pool, setPool] = useState<Track[] | null>(null);
@@ -163,7 +168,7 @@ export default function BpmScreen() {
     total: number;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [show, setShow] = useState<Show>('all');
+  const [show, setShow] = useState<Show>(justAdded ? 'added' : 'all');
   /** Selecting songs to tag several at once: the ticked song ids (null: not selecting). */
   const [picked, setPicked] = useState<Set<string> | null>(null);
   const [tagging, setTagging] = useState(false);
@@ -182,7 +187,7 @@ export default function BpmScreen() {
   const [order, setOrder] = useState<Order>('list');
   const [refilter, setRefilter] = useState(0);
   /** Tap through: the songs in the order shown, played one after another from 25 %. */
-  const [run, setRun] = useState<{ ids: string[]; idx: number } | null>(null);
+  const [run, setRun] = useState<{ ids: string[]; idx: number; thenBack?: boolean } | null>(null);
   const [results, setResults] = useState<Record<string, 'done' | 'skip'>>({});
   const [, refresh] = useState(0);
   /** 1: stored tempos loaded; 2: online lookups done too. */
@@ -199,8 +204,11 @@ export default function BpmScreen() {
     let cancelled = false;
     (async () => {
       try {
-        const tracks = await data.getPool(id!);
+        const songs = await data.getPool(id!);
         if (cancelled) return;
+        // Spotify may not list songs yet that were added a moment ago.
+        const have = new Set(songs.map((t) => t.id));
+        const tracks = [...songs, ...(justAdded ?? []).filter((t) => !have.has(t.id))];
         setPool(tracks);
         await loadStoredBpm();
         if (cancelled) return;
@@ -242,14 +250,17 @@ export default function BpmScreen() {
   const taggedCount = (pool ?? []).filter((t) => tagsOf(t).length > 0).length;
   // Sorted once when the order changes (not on every new tempo), so rows don't jump while you work.
   const list = useMemo(() => {
+    const added = new Set(justAdded?.map((t) => t.id));
     const out = (pool ?? []).filter((t) =>
       show === 'all'
         ? true
-        : show === 'missing'
-          ? missingIds?.has(t.id)
-          : show === 'untagged'
-            ? untaggedIds?.has(t.id)
-            : unconfirmedIds?.has(t.id),
+        : show === 'added'
+          ? added.has(t.id)
+          : show === 'missing'
+            ? missingIds?.has(t.id)
+            : show === 'untagged'
+              ? untaggedIds?.has(t.id)
+              : unconfirmedIds?.has(t.id),
     );
     if (order === 'list') return out;
     if (order === 'added') {
@@ -271,21 +282,25 @@ export default function BpmScreen() {
         (x, y) => (x.b == null ? 1 : 0) - (y.b == null ? 1 : 0) || (x.b != null && y.b != null ? (x.b - y.b) * dir : 0),
       )
       .map((x) => x.t);
-  }, [pool, show, missingIds, unconfirmedIds, untaggedIds, order]);
+  }, [pool, show, missingIds, unconfirmedIds, untaggedIds, order, justAdded]);
   const active = pool?.find((t) => t.id === activeId) ?? null;
   const runTrack = run ? (pool?.find((t) => t.id === run.ids[run.idx]) ?? null) : null;
   const runNext = run ? (pool?.find((t) => t.id === run.ids[run.idx + 1]) ?? null) : null;
   const playError = usePlayError(run ? 'tap Try again' : 'tap ▶ From 25%');
   // Only for the song in the panel, not for one from before.
   const problem = playError.uri === (runTrack ?? active)?.uri ? playError.error : null;
-  const goTo = (ids: string[], idx: number) => {
+  /** Ends tap through; thenBack: it was opened for that only. */
+  const endRun = (thenBack = run?.thenBack) => {
+    setRun(null);
+    void party.pause();
+    if (!thenBack) return;
+    if (router.canGoBack()) router.back();
+    else router.replace('/new-songs/added');
+  };
+  const goTo = (ids: string[], idx: number, thenBack = run?.thenBack) => {
     const t = pool?.find((x) => x.id === ids[idx]);
-    if (!t) {
-      setRun(null);
-      void party.pause();
-      return;
-    }
-    setRun({ ids, idx });
+    if (!t) return endRun(thenBack);
+    setRun({ ids, idx, thenBack });
     playError.tried(t.uri, party.playTrackAt(t.uri, Math.round(t.durationMs * 0.25)));
   };
   const startRun = () => {
@@ -296,6 +311,15 @@ export default function BpmScreen() {
       0,
     );
   };
+  const autoRun = useRef(!!justAdded);
+  useEffect(() => {
+    if (!autoRun.current || !pool || !lookedUp) return;
+    autoRun.current = false;
+    const ids = justAdded!.filter((t) => !isManualBpm(t.id)).map((t) => t.id);
+    if (ids.length) goTo(ids, 0, true);
+    // Once, as soon as the songs and the stored tempos are there.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pool, lookedUp]);
   const finish = (id: string, r: 'done' | 'skip') => setResults((prev) => ({ ...prev, [id]: r }));
   const counts = Object.values(results);
   const pb = party.playback;
@@ -344,6 +368,7 @@ export default function BpmScreen() {
             <View style={[styles.row, { flexWrap: 'wrap' }]}>
               {(
                 [
+                  ...(justAdded ? ([['added', 'Just added']] as const) : []),
                   ['all', 'All songs'],
                   ['untagged', 'Without tags'],
                   ['missing', 'Without bpm'],
@@ -525,14 +550,7 @@ export default function BpmScreen() {
                 <Text numberOfLines={1} style={[styles.muted, { flex: 1, textAlign: 'center' }]}>
                   {runNext ? `Next: ${runNext.name}` : 'Last song'}
                 </Text>
-                <Button
-                  kind="secondary"
-                  title="Stop"
-                  onPress={() => {
-                    setRun(null);
-                    void party.pause();
-                  }}
-                />
+                <Button kind="secondary" title="Stop" onPress={() => endRun()} />
               </View>
             }
           />

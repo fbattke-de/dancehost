@@ -227,7 +227,7 @@ export default function NewSongsScreen() {
               }}
             />
             <Text style={[styles.muted, { textAlign: 'center' }]}>
-              Each song starts 25% in. Nothing is added until you end.
+              Songs jump in at {ns.fromStart ? 'the start' : '25%'}. Nothing is added until you end.
             </Text>
           </>
         ) : (

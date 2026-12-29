@@ -21,6 +21,7 @@ export function resetDevice() {
   Object.assign(device, { os: 'android', awake: false, service: false, remote: null, slowRead: null });
   device.store.clear();
   nav.went = [];
+  nav.params = {};
   nav.blocked.clear();
   nav.focus(true);
   device.secrets.clear();
@@ -77,6 +78,8 @@ export const Keyboard = {
 /** The open screen: where the app went, and what holds it back (see usePreventRemove). */
 export const nav = {
   id: '',
+  /** Further parts of the address. */
+  params: {} as Record<string, string>,
   went: [] as string[],
   blocked: new Map<string, Fn>(),
   focused: true,
@@ -101,7 +104,7 @@ export const router = {
   canGoBack: () => true,
 };
 export const Stack = { Screen: () => null };
-export const useLocalSearchParams = () => ({ id: nav.id });
+export const useLocalSearchParams = () => ({ id: nav.id, ...nav.params });
 export const useIsFocused = () =>
   useSyncExternalStore(
     (w) => {

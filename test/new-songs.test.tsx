@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import TempoScreen from '../src/app/bpm/[id]';
 import AddedScreen from '../src/app/new-songs/added';
 import AlreadyThereScreen from '../src/app/new-songs/already';
 import ListenScreen from '../src/app/new-songs/listen';
 import StartScreen from '../src/app/new-songs/index';
 import type { Track } from '../src/engine/types';
+import { bpmOf, setBpm } from '../src/lib/bpm';
 import { SpotifyError } from '../src/lib/spotify';
 import { KEYS } from '../src/lib/storage';
 import { AuthContext } from '../src/state/auth';
@@ -27,6 +29,11 @@ const lists = [
 let spotify: FakeSpotify;
 let playlists: Record<string, Track[]>;
 let refuse: number;
+/** What Spotify lists of a playlist. */
+let listed: (t: Track[]) => Track[];
+/** Tempos the online service knows, and how long it takes. */
+let online: Record<string, number>;
+let onlineMs: number;
 let reads: string[];
 let ui: ReactTestRenderer;
 let ns: ReturnType<typeof useNewSongs>;
@@ -41,6 +48,7 @@ function client() {
       reads.push(id);
       return playlists[id].map((track) => ({ track, playable: true }));
     },
+    playlistTracks: async (id: string) => listed(playlists[id]),
     addSongs: async (id: string, ids: string[]) => {
       if (refuse-- > 0) throw new SpotifyError('No connection', 0, 'NETWORK');
       playlists[id].push(...ids.map((x) => playlists.src.find((t) => t.id === x)!));
@@ -109,6 +117,15 @@ beforeEach(() => {
   device.os = 'web';
   spotify = new FakeSpotify();
   refuse = 0;
+  listed = (t) => [...t];
+  online = {};
+  onlineMs = 0;
+  globalThis.fetch = (async (url: string) => {
+    if (onlineMs) await new Promise((r) => setTimeout(r, onlineMs));
+    const asked = url.split('ids=')[1].split(',');
+    const content = asked.filter((x) => online[x]).map((x) => ({ href: `https://x/track/${x}`, tempo: online[x] }));
+    return new Response(JSON.stringify({ content }));
+  }) as unknown as typeof fetch;
   reads = [];
   playlists = {
     src: Array.from({ length: 6 }, (_, i) => song('n', i + 1)),
@@ -163,7 +180,7 @@ test('listen, copy, skip, go back, end and undo', async () => {
   assert.deepEqual(ids('dst'), ['old1', 'x1', 'n1']);
   assert.equal(spotify.playing, false);
   await show(AddedScreen);
-  assert.match(all(), /1 song added to All Lindy2 skipped · 2 not listened to yetSkipped songs won’t come up again/);
+  assert.match(all(), /1 song added to All Lindy2 skipped · 2 not decided yetSkipped songs won’t come up again/);
   assert.equal(undoLabel, 'Added 1 song');
   await act(async () => {
     await runUndo();
@@ -462,11 +479,18 @@ test('without a connection nothing is lost, and trying again adds the songs once
 test('after the last song the music stops and only ending is left; the song’s end decides nothing', async () => {
   playlists.src = playlists.src.slice(0, 2);
   await listen();
+  await tap('Skip');
+  await tap('Go back');
+  await tap('Skip');
+  await wait(6_500);
   spotify.userSeeks(58_000);
   await wait(9_000);
-  assert.equal(ns.round!.index, 0);
-  assert.equal(spotify.playing, false, 'what Spotify went on with is paused');
+  assert.equal(ns.round!.index, 1);
+  assert.equal(spotify.playing, false, 'nothing else starts');
   assert.match(all(), /Song ended/);
+  assert.equal(ns.open.length, 1);
+  await tap('Go back');
+  assert.equal(spotify.now, 'n1');
   await tap('Skip');
   await tap('Skip', 3000);
   assert.equal(spotify.playing, false);
@@ -513,4 +537,303 @@ test('a song put back from the list counts as one to check', async () => {
   await act(async () => ns.putBack('n6', true));
   await show(StartScreen);
   assert.match(all(), /6new songs to checkIncludes 1 you put back0 are already in/);
+});
+
+/** Lets the song that plays reach its end. */
+const toTheEnd = async (ms = 5_000) => {
+  await wait(6_500);
+  spotify.userSeeks(57_000);
+  await wait(ms);
+};
+const counted = () =>
+  all()
+    .match(/(\d+) songs? added, (\d+) skipped/)!
+    .slice(1)
+    .map(Number);
+
+test('a song that ends undecided: the next one plays from its beginning, and it comes up again', async () => {
+  await listen();
+  await tap('Copy');
+  await toTheEnd();
+  assert.equal(spotify.now, 'n3');
+  assert.ok(spotify.position < 4_000, `from the beginning: ${spotify.position}`);
+  assert.ok(bar() < 7);
+  assert.ok(!spotify.started.some((x) => x.startsWith('autoplay')), 'Spotify adds nothing of its own');
+  assert.match(all(), /Song n3.*3\/5/);
+  assert.deepEqual(counted(), [1, 0], 'n2 is not counted');
+  await tap('Skip');
+  assert.ok(spotify.position >= 15_000, 'after a tap, 25 % in as before');
+  await tap('Go back');
+  await tap('Go back');
+  assert.equal(spotify.now, 'n2');
+  assert.ok(!all().includes('Your choice'));
+  await tap('Go back');
+  assert.match(text(button('Copy')), /✓ Your choice/);
+  await toTheEnd();
+  assert.deepEqual(counted(), [1, 1], 'a choice from before stays');
+  assert.equal(spotify.now, 'n2');
+
+  await tap('End & add 1 song');
+  await show(AddedScreen);
+  assert.match(all(), /1 skipped · 3 not decided yet/);
+  await tap('Continue with the other 3');
+  await show(ListenScreen);
+  assert.match(all(), /Song n2.*3\/5/);
+  await show(StartScreen);
+  assert.match(all(), /Continue from where I left off \(2\/5\)/);
+});
+
+test('an undecided song can still be decided after going back, in the order of the round', async () => {
+  await listen();
+  await toTheEnd();
+  await tap('Copy');
+  await tap('Go back');
+  await tap('Go back');
+  await tap('Copy');
+  assert.deepEqual(counted(), [2, 0]);
+  await tap('End & add 2 songs');
+  assert.deepEqual(ids('dst').slice(-2), ['n1', 'n2']);
+});
+
+test('at the end of the last song nothing starts; going back and ending work', async () => {
+  playlists.src = playlists.src.slice(0, 2);
+  await listen();
+  await tap('Copy');
+  await toTheEnd(8_000);
+  assert.equal(ns.round!.index, 1);
+  assert.equal(spotify.playing, false);
+  assert.match(all(), /Song ended.*2\/2.*1 song added, 0 skipped/);
+  const n = spotify.commands.length;
+  await wait(20_000);
+  assert.equal(spotify.commands.length, n, 'stays quiet');
+  await tap('Go back');
+  assert.equal(spotify.now, 'n1');
+  await tap('End & add 1 song');
+  assert.deepEqual(ids('dst').slice(-1), ['n1']);
+  await show(StartScreen);
+  assert.match(all(), /1new song to check/);
+});
+
+test('pausing, jumping, another song or no connection are not the end of a song', async () => {
+  await listen();
+  await wait(6_500);
+  spotify.userSeeks(50_000);
+  await wait(3_000);
+  spotify.userPauses();
+  await wait(60_000);
+  assert.equal(ns.round!.index, 0, 'paused');
+  await tap('Restart');
+  await wait(6_500);
+  spotify.userPlays('spotify:track:else');
+  await wait(20_000);
+  assert.equal(ns.round!.index, 0, 'another song');
+  assert.equal(spotify.now, 'else', 'and it is left alone');
+  await tap('Restart');
+  await wait(6_500);
+  await tap('Forward 25%');
+  await tap('Forward 25%');
+  await wait(4_000);
+  assert.equal(ns.round!.index, 0, 'jumped');
+  await tap('Restart');
+  await wait(6_500);
+  spotify.error = new SpotifyError('No connection', 0, 'NETWORK');
+  spotify.fail = { playback: 1_000 };
+  await wait(20_000);
+  assert.equal(ns.round!.index, 0, 'no connection');
+  spotify.fail = {};
+  await wait(12_000);
+  assert.equal(spotify.now, 'n1');
+  assert.equal(ns.round!.index, 0, 'back again');
+});
+
+test('set to repeat, the song still ends', async () => {
+  await listen();
+  // The check that goes on in time is missed.
+  await wait(6_500);
+  spotify.userSeeks(50_000);
+  await wait(3_000);
+  spotify.fail = { playback: 3 };
+  spotify.queued = ['spotify:track:n1'];
+  await wait(12_000);
+  assert.equal(ns.round!.index, 1);
+  assert.equal(spotify.now, 'n2');
+});
+
+for (const late of [false, true])
+  test(`Copy ${late ? 'just after' : 'just before'} the song ends decides that song, once`, async () => {
+    await listen();
+    await wait(6_500);
+    spotify.userSeeks(50_000);
+    await wait(3_000);
+    while (ns.round!.index === 0 && (late || spotify.position < 59_600)) await wait(50);
+    await wait(late ? 300 : 0);
+    await tap('Copy', 5_000);
+    assert.deepEqual(
+      ns.open.map((d) => d.track.id),
+      ['n1'],
+    );
+    assert.equal(ns.round!.index, 1);
+    assert.equal(spotify.now, 'n2');
+  });
+
+test('direct: goes on by itself in the Spotify app too', async () => {
+  phone();
+  await listen();
+  await toTheEnd(6_000);
+  assert.equal(ns.round!.index, 1);
+  assert.equal(spotify.now, 'n2');
+  assert.ok(spotify.position < 6_000);
+});
+
+test('a song skipped before and left undecided now comes up again when going on', async () => {
+  await listen();
+  await tap('Skip');
+  await tap('End without adding songs');
+  await show(StartScreen);
+  await act(async () => ns.start({ goOn: false, skipped: true }));
+  await show(ListenScreen);
+  await toTheEnd();
+  await tap('Skip');
+  await tap('End without adding songs');
+  assert.deepEqual(
+    ns.found!.view.skippedAfter.map((t) => t.id),
+    ['n1'],
+  );
+});
+
+test('Jump in at: counts from the next song, is remembered, and Restart stays', async () => {
+  await open(StartScreen);
+  assert.match(all(), /Songs jump in at 25%\./);
+  await tap('Start listening');
+  await show(ListenScreen);
+  const flip = () =>
+    ui.root.find((n) => (n.type as unknown) === 'Pressable' && n.props['aria-label']?.startsWith('Jump in at'));
+  assert.equal(flip().props['aria-checked'], false);
+  await wait(3_000);
+  const at = spotify.position;
+  await act(async () => flip().props.onPress());
+  await wait(1_000);
+  assert.equal(flip().props['aria-checked'], true);
+  assert.equal(flip().props['aria-label'], 'Jump in at: Start');
+  assert.ok(spotify.position > at, 'the song goes on');
+  await tap('Copy');
+  assert.ok(spotify.position < 3_000);
+  await tap('Go back');
+  assert.ok(spotify.position < 3_000);
+  await wait(3_000);
+  await tap('Forward 25%');
+  assert.ok(spotify.position > 15_000);
+  await show(StartScreen);
+  assert.match(all(), /Songs jump in at the start\./);
+  await act(async () => ui.unmount());
+  await wait(500);
+  await listen();
+  assert.equal(ns.fromStart, true, 'after closing the app');
+  assert.ok(spotify.position < 3_000, 'the first song too');
+  await act(async () => flip().props.onPress());
+  await tap('Restart');
+  assert.ok(spotify.position < 3_000);
+  await toTheEnd();
+  assert.ok(spotify.position < 4_000, 'after a song without a tap: always the beginning');
+  await tap('Skip');
+  assert.ok(spotify.position >= 15_000);
+});
+
+/** Adds the first songs of the round and shows the end screen. */
+async function add(n: number) {
+  await listen();
+  for (let i = 0; i < n; i++) await tap('Copy');
+  await tap(`End & add ${n} song${n === 1 ? '' : 's'}`);
+  await show(AddedScreen);
+}
+/** The tempo screen as the end screen opens it. */
+async function openTempos() {
+  assert.equal(nav.went.at(-1), '/bpm/dst?added=1');
+  nav.id = 'dst';
+  nav.params = { added: '1' };
+  await show(TempoScreen);
+}
+async function forget() {
+  for (const id of ['n1', 'n2', 'n3', 'n4', 'n5', 'n6']) await setBpm(id, null);
+}
+
+test('end screen: tempos of the added songs, and tap through for the open ones', async () => {
+  await forget();
+  await setBpm('n2', 138);
+  online = { n3: 168 };
+  onlineMs = 3_000;
+  await add(4);
+  assert.match(all(), /Set the tempos nowLooking up tempos…Tap through these 3 songs/);
+  assert.match(text(ui.root), /Artist n1looking up….*Artist n2✓ 138 bpm/);
+  await wait(4_000);
+  assert.match(all(), /2 without a tempo, 1 to confirm/);
+  assert.match(all(), /Artist n1no bpm.*Artist n3168 bpm · online.*Artist n4no bpm/);
+
+  // Spotify doesn't list the newest song yet.
+  listed = (t) => t.slice(0, -1);
+  await tap('Tap through these 3 songs');
+  await openTempos();
+  assert.equal(spotify.now, 'n1');
+  assert.match(all(), /Song 1\/3/);
+  const list = ui.root.findByType('FlatList' as any).props;
+  assert.deepEqual(
+    list.data.map((t: Track) => t.id),
+    ['n1', 'n2', 'n3', 'n4'],
+  );
+  await tap('Skip ⏭');
+  assert.equal(spotify.now, 'n3', 'n2 has its tempo');
+  await tap('✓ Confirm 168 & next ⏭');
+  assert.equal(spotify.now, 'n4');
+  await tap('Stop');
+  assert.equal(nav.went.at(-1), 'back');
+  assert.equal(spotify.playing, false);
+  await show(AddedScreen);
+  assert.match(all(), /2 without a tempoTap through these 2 songs/);
+  assert.match(all(), /Artist n3✓ 168 bpm/);
+
+  await setBpm('n1', 100);
+  await wait(100);
+  await tap('Tap through this song');
+  await openTempos();
+  await setBpm('n4', 90);
+  await tap('Next ⏭');
+  assert.equal(nav.went.at(-1), 'back', 'after the last song');
+  await show(AddedScreen);
+  assert.match(all(), /✓ All 4 tempos are set/);
+  assert.ok(!all().includes('Tap through'));
+  await forget();
+});
+
+test('end screen: undo keeps the tempos; nothing added, no panel', async () => {
+  await forget();
+  await add(1);
+  assert.match(all(), /1 without a tempoTap through this song/);
+  await setBpm('n1', 120);
+  await wait(100);
+  assert.match(all(), /✓ The tempo is set/);
+  await act(async () => {
+    await runUndo();
+    await settle();
+  });
+  assert.deepEqual(ids('dst'), ['old1', 'x1']);
+  assert.equal(nav.went.at(-1), '/new-songs');
+  assert.equal(bpmOf('n1'), 120);
+  await forget();
+  await show(StartScreen);
+  await tap('Continue listening');
+  await show(ListenScreen);
+  await tap('Go back');
+  await tap('Skip');
+  await tap('End without adding songs');
+  await show(AddedScreen);
+  assert.ok(!/tempo/i.test(all()));
+});
+
+test('the tempo screen opened without a round behind it shows the whole playlist', async () => {
+  nav.id = 'dst';
+  nav.params = { added: '1' };
+  await open(TempoScreen);
+  await wait(1_000);
+  assert.equal(ui.root.findByType('FlatList' as any).props.data.length, 2);
+  assert.equal(spotify.commands.length, 0);
 });

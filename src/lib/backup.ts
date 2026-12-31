@@ -157,6 +157,7 @@ export function parseBackup(text: string): Backup {
       nextPatternIndex: isNumber(p.nextPatternIndex) ? p.nextPatternIndex : 0,
       excludedSongKeys: arr<string>(p.excludedSongKeys).filter(isText),
       source: p.source && isText(p.source.id) && isText(p.source.kind) ? p.source : null,
+      recent: p.recent && isNumber(p.recent.days) && isNumber(p.recent.percent) ? p.recent : null,
     };
   });
   const st: Record<string, unknown> = b.settings && typeof b.settings === 'object' ? { ...b.settings } : {};

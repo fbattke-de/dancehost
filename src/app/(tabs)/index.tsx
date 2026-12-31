@@ -5,11 +5,12 @@ import { FormScroll } from '../../components/Keyboard';
 import { RenameSheet } from '../../components/RenameSheet';
 import { Sheet, SheetAction } from '../../components/Sheet';
 import { Button, colors, confirm, Field, Loading, styles } from '../../components/ui';
+import { RecentSongs } from '../../components/RecentSongs';
 import { UndoBar } from '../../components/UndoBar';
 import { SourceChips, sourceGroups } from '../../components/SourcePicker';
 import { targetName } from '../../lib/rules';
 import * as P from '../../engine/party';
-import type { GeneratorSource, PartyState } from '../../engine/types';
+import type { GeneratorSource, PartyState, RecentPreference } from '../../engine/types';
 import { useData } from '../../state/data';
 import { useParty } from '../../state/party';
 import { PlanTimeInput } from '../../components/PlanTime';
@@ -38,6 +39,7 @@ export default function PartiesScreen() {
   const [newOpen, setNewOpen] = useState(false);
   const [name, setName] = useState('');
   const [source, setSource] = useState<GeneratorSource | null>(null);
+  const [recent, setRecent] = useState<RecentPreference | null>(null);
   const [planMs, setPlanMs] = useState(90 * 60_000);
   const [menu, setMenu] = useState<PartyState | null>(null);
   const [renaming, setRenaming] = useState<PartyState | null>(null);
@@ -90,6 +92,7 @@ export default function PartiesScreen() {
     const last = party.parties.find((p) => p.source)?.source;
     const fallback = options.find((o) => o.kind === 'structure') ?? options.find((o) => o.kind === 'ruleset');
     setSource(options.find((o) => last && o.kind === last.kind && o.id === last.id) ?? fallback ?? null);
+    setRecent(null);
     setNewOpen(true);
   };
 
@@ -354,6 +357,7 @@ export default function PartiesScreen() {
           ) : null}
           <Text style={[styles.sectionTitle, { marginTop: 14 }]}>Auto songs from</Text>
           <SourceChips data={data} value={source} onChange={setSource} />
+          {source ? <RecentSongs source={source} value={recent} onChange={setRecent} /> : null}
           <SheetAction
             icon="⛑"
             color={colors.backup}
@@ -375,7 +379,7 @@ export default function PartiesScreen() {
             onPress={async () => {
               setNewOpen(false);
               // Open the party right away; it shows a progress card while the songs are picked.
-              const filling = party.createParty(name.trim(), source, plans ? planMs : null);
+              const filling = party.createParty(name.trim(), source, plans ? planMs : null, source ? recent : null);
               router.push('/party');
               await filling;
             }}

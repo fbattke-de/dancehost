@@ -105,6 +105,14 @@ export interface PartyItem {
   playedMs: number;
   /** A manual song placed among the auto songs ("spread"); keeps its place when auto songs change. */
   spread?: boolean;
+  /** For auto items of a party that prefers recently added songs: added within its days when picked. */
+  isNew?: boolean;
+}
+
+/** Prefer recently added songs: this share of the picks comes from songs added in the last `days` days. */
+export interface RecentPreference {
+  days: number;
+  percent: number;
 }
 
 export interface PartyState {
@@ -142,6 +150,8 @@ export interface PartyState {
    * keyframe falls at the plan's end. Off: keyframes are fixed play times. Unset counts as on.
    */
   blendFit?: boolean;
+  /** Prefer recently added songs in this party. Missing or null: off. */
+  recent?: RecentPreference | null;
 }
 
 export const PLAYED_THRESHOLD_MS = 20_000;

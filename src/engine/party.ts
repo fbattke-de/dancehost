@@ -1,5 +1,6 @@
 import { addKeys, artistKeys, songKeys } from './songKey';
 import {
+  addedWithin,
   blendScale,
   blendSlot,
   canGenerate,
@@ -14,6 +15,7 @@ import {
   type GeneratorSource,
   type PartyItem,
   type PartyState,
+  type RecentPreference,
   type Track,
 } from './types';
 
@@ -25,8 +27,14 @@ export function newKey(): string {
   return Date.now().toString(36) + '-' + counter.toString(36) + '-' + Math.random().toString(36).slice(2, 7);
 }
 
-export function createParty(name: string, source: GeneratorSource | null, planMs: number | null = null): PartyState {
+export function createParty(
+  name: string,
+  source: GeneratorSource | null,
+  planMs: number | null = null,
+  recent: RecentPreference | null = null,
+): PartyState {
   return {
+    recent,
     blendFit: true,
     planMs: planMs && planMs > 0 ? planMs : null,
     id: newKey(),
@@ -125,13 +133,29 @@ function msOf(list: PartyItem[], n = list.length): number {
   return sum;
 }
 
+/** When each song of `list` starts (ms of play time), after the songs `before` it. */
+export function startTimes(before: PartyItem[], list: PartyItem[]): number[] {
+  let at = msOf(before);
+  return list.map((i) => {
+    const start = at;
+    at += i.track.durationMs;
+    return start;
+  });
+}
+
 /** The slot an existing auto song had, for replacing it with the same mix. */
 function keepSlot(state: PartyState, ctx: GeneratorContext, item: PartyItem, atMs: number): Slot {
   if (item.rulesetId) return { rulesetId: item.rulesetId, via: item.via };
   return slotFor(state, ctx, item.patternIndex ?? 0, atMs);
 }
 
+/** The mark for a recently added song, in a party that prefers those. */
+function newMark(state: PartyState, track: Track): { isNew?: true } {
+  return state.recent && addedWithin(track, state.recent.days) ? { isNew: true } : {};
+}
+
 function makeAutoItem(
+  state: PartyState,
   ctx: GeneratorContext,
   slot: Slot,
   patternIndex: number,
@@ -139,7 +163,7 @@ function makeAutoItem(
   avoidArtists?: Set<string>,
 ): PartyItem | null {
   const rid = slot.rulesetId;
-  const pick = pickTrack(ctx, rid, used, avoidArtists);
+  const pick = pickTrack(ctx, rid, used, avoidArtists, state.recent);
   if (!pick) return null;
   addKeys(pick.track, used);
   return {
@@ -152,6 +176,7 @@ function makeAutoItem(
     playlistId: pick.playlistId,
     ...(pick.entryIndex != null ? { entryIndex: pick.entryIndex } : {}),
     source: pick.source,
+    ...newMark(state, pick.track),
     playedMs: 0,
   };
 }
@@ -189,7 +214,7 @@ function fillToPlan(state: PartyState, ctx: GeneratorContext): PartyState {
     const used = usedKeys({ ...state, auto });
     while (total < target && state.manual.length + auto.length < MAX_PLAN_SONGS) {
       const slot = slotFor(state, ctx, next, total);
-      const item = makeAutoItem(ctx, slot, next, used, artistsBefore(state, auto, ctx));
+      const item = makeAutoItem(state, ctx, slot, next, used, artistsBefore(state, auto, ctx));
       if (!item) break;
       auto.push(item);
       total += item.track.durationMs;
@@ -223,7 +248,7 @@ export function topUp(state: PartyState, ctx: GeneratorContext, lookahead = DEFA
   let next = state.nextPatternIndex;
   let at = totalMs(state);
   for (let i = waiting; i < lookahead; i++) {
-    const item = makeAutoItem(ctx, slotFor(state, ctx, next, at), next, used, artistsBefore(state, auto, ctx));
+    const item = makeAutoItem(state, ctx, slotFor(state, ctx, next, at), next, used, artistsBefore(state, auto, ctx));
     if (!item) break;
     auto.push(item);
     at += item.track.durationMs;
@@ -285,7 +310,7 @@ export function moveAutoToManual(
   const list = [...moved.manual, ...moved.auto];
   const around = artistsNear(list, moved.manual.length + idx, ctx, true);
   const slot = keepSlot(state, ctx, item, msOf(list, moved.manual.length + idx));
-  const replacement = makeAutoItem(ctx, slot, item.patternIndex ?? 0, usedKeys(moved), around);
+  const replacement = makeAutoItem(state, ctx, slot, item.patternIndex ?? 0, usedKeys(moved), around);
   if (!replacement) return topUp(moved, ctx, lookahead);
   const auto = [...moved.auto];
   auto.splice(idx, 0, replacement);
@@ -305,10 +330,38 @@ export function removeAuto(state: PartyState, key: string, ctx: GeneratorContext
   const list = [...without.manual, ...without.auto];
   const around = artistsNear(list, without.manual.length + idx, ctx, true);
   const slot = keepSlot(state, ctx, removed, msOf(list, without.manual.length + idx));
-  const replacement = makeAutoItem(ctx, slot, removed.patternIndex ?? 0, used, around);
+  const replacement = makeAutoItem(state, ctx, slot, removed.patternIndex ?? 0, used, around);
   const auto = [...without.auto];
   if (replacement) auto.splice(idx, 0, replacement);
   return planned({ ...without, auto }, ctx);
+}
+
+/**
+ * Puts a song the user chose into an auto slot. Only the song changes: the slot keeps its mix and its
+ * place in the structure or blend, and is replaced or regenerated like any other. The song that was
+ * there is not picked again.
+ */
+export function chooseAuto(
+  state: PartyState,
+  key: string,
+  choice: { track: Track; playlistId: string; entryIndex: number },
+  ctx: GeneratorContext,
+): PartyState {
+  const idx = state.auto.findIndex((i) => i.key === key);
+  if (idx < 0 || isSpread(state.auto[idx])) return state;
+  const { isNew: _, ...slot } = state.auto[idx];
+  // A new key: a song already waiting in Spotify's queue under the old one is not this song.
+  const item: PartyItem = {
+    ...slot,
+    ...choice,
+    key: newKey(),
+    source: 'rules',
+    ...newMark(state, choice.track),
+    playedMs: 0,
+  };
+  const auto = [...state.auto];
+  auto.splice(idx, 1, item);
+  return planned({ ...state, auto, excludedSongKeys: excludeTrack(state, slot.track) }, ctx);
 }
 
 /**
@@ -335,7 +388,8 @@ export function regenerateFrom(state: PartyState, key: string, ctx: GeneratorCon
       continue;
     }
     // Nothing to pick from (the playlists can't be read right now): keep the old song.
-    const item = makeAutoItem(ctx, slotFor(state, ctx, next, at), next, used, artistsBefore(state, auto, ctx)) ?? old;
+    const item =
+      makeAutoItem(state, ctx, slotFor(state, ctx, next, at), next, used, artistsBefore(state, auto, ctx)) ?? old;
     auto.push(item);
     at += item.track.durationMs;
     next++;
@@ -389,6 +443,21 @@ export function spreadManual(
   return { state: next, position: upcomingItems(next).findIndex((i) => i.key === key) + 1 };
 }
 
+/**
+ * Puts a manual song (spread or not) among the auto songs, right before the song `beforeKey`, or at
+ * the end (null). It keeps that place when the auto songs around it change.
+ */
+export function placeManual(state: PartyState, key: string, beforeKey: string | null): PartyState {
+  const spread = state.auto.find((i) => i.key === key);
+  const item = spread ?? state.manual.find((i) => i.key === key);
+  if (!item || (spread ? !isSpread(spread) : isLocked(state, key))) return state;
+  const auto = state.auto.filter((i) => i.key !== key);
+  const at = beforeKey === null ? auto.length : auto.findIndex((i) => i.key === beforeKey);
+  if (at < 0) return state;
+  auto.splice(at, 0, { ...item, spread: true });
+  return { ...state, manual: state.manual.filter((i) => i.key !== key), auto };
+}
+
 /** Spreads all upcoming manual songs evenly, each at a random spot within its share of the auto songs. */
 export function spreadAllManual(state: PartyState, rng: () => number = Math.random): PartyState {
   const items = state.manual.slice(currentIndex(state) + 1);
@@ -427,7 +496,7 @@ function planned(state: PartyState, ctx: GeneratorContext): PartyState {
 }
 
 /**
- * Changes the ruleset or structure and regenerates all auto songs. Spread manual songs keep their
+ * Changes the ruleset or structure (and the preference for recent songs) and regenerates all auto songs. Spread manual songs keep their
  * places among them.
  */
 export function setSource(
@@ -435,8 +504,9 @@ export function setSource(
   source: GeneratorSource | null,
   ctx: GeneratorContext,
   lookahead?: number,
+  recent: RecentPreference | null = state.recent ?? null,
 ): PartyState {
-  let out: PartyState = { ...state, source, auto: [], nextPatternIndex: 0 };
+  let out: PartyState = { ...state, source, recent, auto: [], nextPatternIndex: 0 };
   const last = state.auto.findLastIndex(isSpread);
   if (last >= 0) {
     const kept = state.auto.filter(isSpread);
@@ -448,7 +518,7 @@ export function setSource(
       const item = isSpread(old)
         ? old
         : generates(out, ctx)
-          ? makeAutoItem(ctx, slotFor(out, ctx, index, at), index, used, artistsBefore(out, auto, ctx))
+          ? makeAutoItem(out, ctx, slotFor(out, ctx, index, at), index, used, artistsBefore(out, auto, ctx))
           : null;
       if (!item) continue;
       auto.push(item);
@@ -611,6 +681,7 @@ export function copyForReplay(state: PartyState, name: string): PartyState {
   let out: PartyState = {
     ...createParty(name, state.source),
     blendFit: state.blendFit,
+    recent: state.recent,
     manual,
     auto,
     nextPatternIndex: state.nextPatternIndex,

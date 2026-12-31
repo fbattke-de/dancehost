@@ -1,4 +1,4 @@
-import { artistKeys, isUsed } from './songKey';
+import { addKeys, artistKeys, isUsed } from './songKey';
 import { exprError, exprText, exprUsesBpm, matchesExpr } from './filterExpr';
 import { hasTagFilter, matchesTags, tagFilterText } from './songTags';
 import type {
@@ -7,6 +7,7 @@ import type {
   BlendTarget,
   GeneratorSource,
   PickSource,
+  RecentPreference,
   Ruleset,
   RulesetEntry,
   Structure,
@@ -263,6 +264,41 @@ function nearbyArtist(track: Track, avoid: Set<string> | undefined): boolean {
   return !!avoid && avoid.size > 0 && artistKeys(track).some((a) => avoid.has(a));
 }
 
+/** True if the song was added to its playlist within the last `days` days. */
+export function addedWithin(track: Track, days: number, now = Date.now()): boolean {
+  const at = track.addedAt ? Date.parse(track.addedAt) : NaN;
+  return at >= now - days * 86_400_000;
+}
+
+/** The mix entries that can give songs, each with its songs: the filtered ones, or the whole playlist. */
+export function mixSongs(
+  ctx: GeneratorContext,
+  rulesetId: string | undefined,
+  whole = false,
+): { track: Track; playlistId: string; entryIndex: number }[] {
+  const entries = (rulesetId ? ctx.rulesets[rulesetId]?.entries : undefined) ?? [];
+  return entries.flatMap((e, entryIndex) =>
+    (whole ? (ctx.pools[e.playlistId] ?? []) : e.percent > 0 ? entryTracks(ctx, e) : []).map((track) => ({
+      track,
+      playlistId: e.playlistId,
+      entryIndex,
+    })),
+  );
+}
+
+/** How many different songs of a source's mixes, with their filters, were added in the last `days` days. */
+export function countRecent(ctx: GeneratorContext, source: GeneratorSource | null, days: number): number {
+  const seen = new Set<string>();
+  let n = 0;
+  for (const rid of rulesetIdsOf(source, ctx.structures, ctx.blends))
+    for (const { track } of mixSongs(ctx, rid)) {
+      if (!addedWithin(track, days) || isUsed(track, seen)) continue;
+      addKeys(track, seen);
+      n++;
+    }
+  return n;
+}
+
 /**
  * Picks one song for a slot using a ruleset. Order of preference:
  * 1. an unused song from the ruleset's playlists, weighted by percentage
@@ -271,12 +307,15 @@ function nearbyArtist(track: Track, avoid: Set<string> | undefined): boolean {
  * 3. any song from the backup playlist (or, without a backup, from the ruleset), repeating.
  * avoidArtists: artists of the songs right around the slot (artist spacing). Songs by them are left
  * out at each step, unless that step has nothing else: spacing gives way before the mix does.
+ * recent: this share of the picks are recently added songs, while the mix has any. The playlist is
+ * still chosen by the mix's percentages; if it has no new song left, one of the others gives it.
  */
 export function pickTrack(
   ctx: GeneratorContext,
   rulesetId: string | undefined,
   used: Set<string>,
   avoidArtists?: Set<string>,
+  recent?: RecentPreference | null,
 ): Pick | null {
   const ruleset = rulesetId ? ctx.rulesets[rulesetId] : undefined;
   const ruleEntries = (spaced: boolean) =>
@@ -291,7 +330,16 @@ export function pickTrack(
   let entries = ruleEntries(true);
   if (entries.length === 0) entries = ruleEntries(false);
   if (entries.length > 0) {
-    const entry = weightedPick(entries, ctx.rng);
+    let entry = weightedPick(entries, ctx.rng);
+    if (recent && ctx.rng() * 100 < recent.percent) {
+      const added = entries
+        .map((e) => ({ ...e, candidates: e.candidates.filter((t) => addedWithin(t, recent.days)) }))
+        .filter((e) => e.candidates.length > 0);
+      const { playlistId, entryIndex } = entry;
+      if (added.length > 0)
+        entry =
+          added.find((e) => e.playlistId === playlistId && e.entryIndex === entryIndex) ?? weightedPick(added, ctx.rng);
+    }
     return {
       track: randomOf(entry.candidates, ctx.rng),
       source: 'rules',

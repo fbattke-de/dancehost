@@ -8,6 +8,7 @@ import { mergeNewSongs, NO_NEW_SONGS, type NewSongsState } from '../engine/newSo
 import { renameTag, tagsOf as tagsOfSong, withTag, type SongTags } from '../engine/songTags';
 import type { Blend, Ruleset, Structure, Track } from '../engine/types';
 import { isSpotifyMade, SpotifyError, type LastChosen, type PlaylistInfo } from '../lib/spotify';
+import { forgetPool, readPool, savePool } from '../lib/poolStore';
 import { KEYS, readJSON, setJSON } from '../lib/storage';
 import { restoreItems, restoreKeys, restoreSongTags, restoreWords } from '../engine/restore';
 import { useAuth } from './auth';
@@ -130,7 +131,10 @@ export interface DataValue {
   /** Replaces settings, rulesets, structures, blends and song tags with those from an export file, and adds its skipped songs and duplicate answers. Returns its undo. */
   importBackup: (b: Backup) => () => void;
 
-  /** Songs of a playlist, loaded once per app session (again after clearPools or a refresh of the playlists). */
+  /**
+   * Songs of a playlist, loaded once per app session (again after clearPools or a refresh of the
+   * playlists). Without a connection: the songs saved on the phone, if it was ever read.
+   */
   getPool: (playlistId: string) => Promise<Track[]>;
   /** Playlists are read again when needed next; without a connection the songs read before are used. */
   clearPools: () => void;
@@ -160,6 +164,9 @@ function renameInMixes(rulesets: Ruleset[], from: string, to: string | null): Ru
 function dropTarget(blends: Blend[], kind: 'ruleset' | 'structure', id: string): Blend[] {
   return blends.map((b) => ({ ...b, keys: b.keys.filter((k) => !(k.target.kind === kind && k.target.id === id)) }));
 }
+
+/** Without a connection, playlists are asked for again after this long. */
+const OFFLINE_RETRY_MS = 5 * 60_000;
 
 /**
  * The Android app goes on in the background with the screen off. A web page stops then, and on
@@ -246,10 +253,17 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [playlistsLoading, setPlaylistsLoading] = useState(false);
   const [playlistsError, setPlaylistsError] = useState<string | null>(null);
   const [playlistsErrorStatus, setPlaylistsErrorStatus] = useState<number | null>(null);
-  /** The songs of playlists read so far. stale: read again when needed next. */
-  const pools = useRef(new Map<string, { songs: Promise<Track[]>; stale: boolean; at: number }>());
+  /**
+   * The songs of playlists read so far. stale: read again when needed next, but after a failed try
+   * (no connection) not before retryAt, so picking songs without internet doesn't wait each time.
+   */
+  const pools = useRef(new Map<string, { songs: Promise<Track[]>; stale: boolean; at: number; retryAt?: number }>());
   const clearPools = useCallback((olderThanMs = 0) => {
-    for (const p of pools.current.values()) if (Date.now() - p.at >= olderThanMs) p.stale = true;
+    for (const p of pools.current.values())
+      if (Date.now() - p.at >= olderThanMs) {
+        p.stale = true;
+        p.retryAt = undefined;
+      }
   }, []);
   const [readable, setReadable] = useState<Record<string, boolean>>({});
   const [lastAdded, setLastAdded] = useState<Record<string, number>>({});
@@ -302,20 +316,28 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const getPool = useCallback(
     (playlistId: string) => {
       const have = pools.current.get(playlistId);
-      if (have && !have.stale) return have.songs;
+      if (have && (!have.stale || Date.now() < (have.retryAt ?? 0))) return have.songs;
       const load = client.playlistTracks(playlistId).then(
         (tracks) => {
           setReadable((r) => ({ ...r, [playlistId]: true }));
+          void savePool(playlistId, tracks);
           return tracks;
         },
-        (e) => {
+        async (e) => {
           const refused = e instanceof SpotifyError && (e.status === 403 || e.status === 404);
-          if (refused) setReadable((r) => ({ ...r, [playlistId]: false }));
-          // No connection: the songs read before are better than none. Try again next time.
+          if (refused) {
+            setReadable((r) => ({ ...r, [playlistId]: false }));
+            void forgetPool(playlistId);
+          }
+          // No connection: the songs read before, now or in an earlier session, are better than none.
+          const before = refused ? null : ((await have?.songs.catch(() => null)) ?? (await readPool(playlistId)));
           const current = pools.current.get(playlistId);
-          if (have && !refused) {
-            if (current?.songs === load) current.stale = true;
-            return have.songs;
+          if (before) {
+            if (current?.songs === load) {
+              current.stale = true;
+              current.retryAt = Date.now() + OFFLINE_RETRY_MS;
+            }
+            return before;
           }
           if (current?.songs === load) pools.current.delete(playlistId);
           throw e;
@@ -506,7 +528,10 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     clearPools: () => clearPools(),
     songsRemoved: (playlistId, count) => {
       const pool = pools.current.get(playlistId);
-      if (pool) pool.stale = true;
+      if (pool) {
+        pool.stale = true;
+        pool.retryAt = undefined;
+      }
       setPlaylists((prev) =>
         prev.map((p) => (p.id === playlistId ? { ...p, trackCount: Math.max(0, p.trackCount - count) } : p)),
       );

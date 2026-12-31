@@ -11,7 +11,7 @@ const root = path.dirname(here);
 const stubs = path.join(here, 'stubs.ts');
 const icons = path.join(here, 'icons.ts');
 const native =
-  /^(react-native|react-native-safe-area-context|expo|expo-router|expo-keep-awake|expo-secure-store|expo-auth-session|expo-web-browser|react-native-background-actions|@react-native-async-storage\/async-storage)$/;
+  /^(react-native|react-native-safe-area-context|expo|expo-router|expo-keep-awake|expo-secure-store|expo-file-system|expo-auth-session|expo-web-browser|react-native-background-actions|@react-native-async-storage\/async-storage)$/;
 
 // Inside node_modules, so the bundles find react there.
 const out = mkdtempSync(path.join(root, 'node_modules', '.party-tests-'));

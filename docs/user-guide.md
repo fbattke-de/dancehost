@@ -4,7 +4,7 @@
 
 DanceHost plays music from your Spotify account. You pick the songs that matter, and the app fills the rest of the night from your playlists, following your own mix rules, and can pick only songs with the tags you choose.
 
-This guide takes about five minutes. The pictures show the web version with made-up playlists; the Android app looks the same. This guide is for version 0.89.
+This guide takes about five minutes. The pictures show the web version with made-up playlists; the Android app looks the same. This guide is for version 0.9.
 
 <p>
 <img src="guide-images/01.webp" alt="Parties tab: the running party at the top with Continue, below it the list of parties" width="240">
@@ -246,7 +246,7 @@ A blend moves from one structure (or mix) to another over the party's play time.
 
 ## Run a party
 
-On **Parties**, the party or plan you opened last is always at the top, with **Continue** and **⋯** for its menu. It is also in its list, marked **▲ At the top**. Below it, **Parties** and **Plans** switch between the two lists (with a search field once a list has 6 or more). Tap **+** for a new party (or, on the Plans list, a new plan) and choose a structure. Tap a party to open it; long-press it for more:
+On **Parties**, the party or plan you opened last is always at the top, with **Continue** and **⋯** for its menu. It is also in its list, marked **▲ At the top**. Below it, **Parties** and **Plans** switch between the two lists (with a search field once a list has 6 or more). Tap **+** for a new party (or, on the Plans list, a new plan) and choose a structure. To hear more of the songs you added lately, see [Prefer recently added songs](#recent). Tap a party to open it; long-press it for more:
 
 - **Rename** and **Delete**.
 - Copies get the next free number, such as “Saturday social (2)”, whatever language the app is in.
@@ -259,6 +259,7 @@ A plan's menu has **Start as live party**, **New plan, same setup** (same struct
 ### The party list has two parts
 
 - `Manual` songs you chose. Use ↑ and ↓ to reorder, or tap × to remove one. Tap **⇅** to spread a song: it moves to a random spot among the auto songs (never the next two, never right next to another spread song) and shows **MANUAL** there. **⇅ Spread all manual songs** spreads all upcoming manual songs evenly, and **⤒ Bring back** gathers them again.
+- **Choose the spot:** to put a manual song exactly where you want it, tap the song and choose **Choose the spot**. The list of auto songs opens, with the time each one starts; tap **Put it here** between two songs. A song that is already spread has a **↕** button that opens the same list, to move it again.
 - `Auto-generated` songs that follow the manual part. Each shows which mix picked it. Auto picks never repeat a song within the party, including songs you added by hand.
 
 <a id="undo"></a>**Undo:** after you add, move, spread, remove, replace or regenerate songs, a bar at the bottom says what changed, for example “Song replaced”. Tap **Undo** within five seconds to get the list back exactly as it was; a replacement song goes back into the pool and can still be picked later.
@@ -278,6 +279,36 @@ Undo takes back only that one change. What you changed since then stays.
 
 For more detail, set **Settings › Party list › Song details** to **Detailed**. Songs then show their tags between the bpm and the artist, such as “172 bpm · fast · hard · Count Basie”, and auto songs get an extra line with the mix and the playlist the song came from, such as “Lindy social › Lindy Fast”. A switch adds the mix's filters (bpm range and song tags) to that line. Switches below the setting choose which of these to show.
 
+<a id="recent"></a>
+
+### Prefer recently added songs
+
+If you often add new songs to your playlists, switch on **Prefer recently added songs** when you create a party or plan. Choose what counts as new, **added in the last 7, 15 or 30 days**, and the **share of the picks** that should be new songs (30% to start with). The text below shows how many new songs fit the filters of the mix, structure or blend.
+
+- The app first picks the playlist by your percentages, as always, and then prefers a new song from it. If that playlist has no new song left but another one in the mix does, it takes one from there, so playlists with new songs can get more than their percentage. The bpm range and song tags of the mix still count.
+- New songs are marked **NEW** in the list.
+- When the mix has no unused new songs left, the app goes on with its other songs. At 100%, all the new songs come first. The backup playlist is only used when the whole mix runs out.
+- The switch belongs to this one party or plan and is off for the next one. **New party, same setup** keeps it.
+- To change it later, tap the name of the party or plan at the top of its screen. Set the switch, days and share, then tap **Apply and pick new songs**, or choose another mix, structure or blend there to change both. Either way, all upcoming auto songs are picked again.
+
+<a id="picking"></a>
+
+### How the app picks a song
+
+For each auto spot, in this order:
+
+1. **Mix:** the structure says which mix the spot uses. In a blend, the time in the party decides which structure or mix that comes from.
+2. **Possible songs:** from the playlists of the mix, all songs that match its filters, without songs already in the party and auto songs you removed or replaced.
+3. **Artist spacing:** songs by an artist who is too close in the list are left out. If that leaves nothing in the whole mix, spacing is ignored.
+4. **Playlist:** drawn by your percentages. Playlists with no songs left drop out, and the others share their part.
+5. **Recent songs:** if [Prefer recently added songs](#recent) is on, the app draws whether this spot gets a new song (at 30%, about 3 in 10 spots). It comes from the drawn playlist, or else from another playlist in the mix. If the mix has none left, it is a normal pick. Artist spacing goes first, also at 100%: a new song whose artist is too close waits for a later spot, and is left out if the list ends before that.
+6. **Song:** drawn at random from what is left.
+7. **Mix used up,** or its filters match nothing: an unused song from the backup playlist, marked **BACKUP**. Filters don't apply there, artist spacing does if possible.
+8. **Backup used up:** any song from the backup playlist again, marked **REPEAT**. Without a backup playlist, a song from the mix is repeated.
+9. **Nothing at all:** the spot stays empty and the list gets shorter.
+
+Without internet, the steps are the same with the song lists [saved on the phone](#offline). A playlist the app has never read counts as empty.
+
 ### Player
 
 The bar at the bottom shows the current song, the device and the progress. Use pause/play and skip, **Tap bpm** to tap the tempo of the playing song, or **⏮** to play the current song from the beginning. The app keeps the whole list itself and only sends Spotify one song at a time, so your Spotify queue stays clean.
@@ -286,7 +317,9 @@ The bar at the bottom shows the current song, the device and the progress. Use p
 
 <a id="direct"></a>**Direct connection (Android app and iPhone app):** the app controls the Spotify app on the same phone directly, not through the internet. Play, pause, skip and queueing react at once and keep working in airplane mode, as long as the songs are downloaded in Spotify. Next to the device name, the player shows the connection type: **direct** (green) when the app talks to the Spotify app on the phone, **web** when it goes through the internet. The web version always goes through the internet, also on a phone. On an iPhone the direct connection only lasts while DanceHost is on the screen; the app connects again when you come back to it. The first time, Spotify may ask you to allow DanceHost to control it. This needs an entry in your Spotify developer app: the package name and SHA-1 fingerprint for [Android](#android-setup), the bundle ID for the [iPhone app](#ios-setup).
 
-If the direct connection can't be made, for example because that entry is missing or Spotify isn't installed, the app falls back to the internet connection and shows a yellow banner with **Connect to Spotify app**. It tries again by itself every 30 seconds. To play on another device, such as a speaker, pick it under the device name. That always goes through the internet. Loading playlists and filling the party with new songs also needs the internet, so prepare the party while you're online.
+If the direct connection can't be made, for example because that entry is missing or Spotify isn't installed, the app falls back to the internet connection and shows a yellow banner with **Connect to Spotify app**. It tries again by itself every 30 seconds. To play on another device, such as a speaker, pick it under the device name. That always goes through the internet.
+
+<a id="offline"></a>**Without internet:** the Android app and the iPhone app save the song list of every playlist they read. Replacing, choosing and regenerating songs therefore goes on without internet, also after the app was closed, for all playlists the app has read before. Open the party once while you're online, so the lists are saved and up to date. The app can't see which songs are downloaded in Spotify, so download the playlists of your mixes there: a song that isn't downloaded can't play without internet. The web version doesn't save the lists.
 
 **Spotify's own queue:** a few seconds after a song starts, the app puts the next one into Spotify's queue. The party keeps that queue clean: when you start a party, and at each song change, the app skips past any songs waiting there that don't belong to the party, such as songs somebody added in Spotify. Spotify has no command to empty the queue, so skipping is the only way, and such a song may be heard for a moment before the right one starts. If very many songs are waiting (about 20 or more), or Spotify's queue can't be read, the app starts each next song itself instead. This works only while the app is running and has a connection. Starting another song or playlist in the Spotify app still replaces the party's song.
 
@@ -305,9 +338,11 @@ If the direct connection can't be made, for example because that entry is missin
 Tap **End** at the top, choose how many more songs to play (3 by default) and tap **End after 3 more songs**. A banner shows how many songs and minutes are left, and you can cancel it at any time. In the song list, a yellow **End of Party** bar follows the last song that will play. If that song hasn't been picked yet, the bar appears as soon as it is. If you leave the party screen, go to **Parties** and tap **Continue** at the top to come back.
 
 <p>
-<img src="guide-images/20.webp" alt="Party list with Song details set to Detailed: songs show their tags, auto songs their mix and playlist, and a spread song is marked MANUAL" width="240">
-<img src="guide-images/21.webp" alt="After replacing an auto song: the bar Song replaced with Undo above the player" width="240">
-<img src="guide-images/22.webp" alt="End party: a yellow End of Party bar in the list, and a banner with the songs and minutes left" width="240">
+<img src="guide-images/20.webp" alt="New party with Prefer recently added songs switched on: added in the last 15 days, 30% of the picks" width="240">
+<img src="guide-images/21.webp" alt="Party list with Song details set to Detailed: songs show their tags, auto songs their mix and playlist, new songs are marked NEW, and a spread song is marked MANUAL and has the ↕ button" width="240">
+<img src="guide-images/22.webp" alt="Where should it go: the auto songs with their start times, and Put it here between them" width="240">
+<img src="guide-images/23.webp" alt="After replacing an auto song: the bar Song replaced with Undo above the player" width="240">
+<img src="guide-images/24.webp" alt="End party: a yellow End of Party bar in the list, and a banner with the songs and minutes left" width="240">
 </p>
 
 <a id="add"></a>
@@ -323,8 +358,8 @@ Tap **Add songs** under the manual list. New songs go to the end of the manual p
 - An `in party` label marks songs that are already in the list. You can still add them.
 
 <p>
-<img src="guide-images/23.webp" alt="Searching all of Spotify for ella, with add buttons and the label In party" width="240">
-<img src="guide-images/24.webp" alt="Song picker inside a playlist: three songs ticked, numbered in the order they will be added" width="240">
+<img src="guide-images/25.webp" alt="Searching all of Spotify for ella, with add buttons and the label In party" width="240">
+<img src="guide-images/26.webp" alt="Song picker inside a playlist: three songs ticked, numbered in the order they will be added" width="240">
 </p>
 
 <a id="auto"></a>
@@ -337,11 +372,13 @@ Each auto song has quick buttons; tap the song itself for more options.
 
 - **⤒ Move to manual:** keeps the song by moving it to the end of the manual list. Its old spot gets a new song from the same mix.
 - **× Replace:** swaps it for another song from the same mix, in the same spot.
+- **Choose from the mix…** (tap the song): you pick the song for this spot yourself, from the mix that filled it. **Fits the mix** shows the songs that match its filters, **Whole playlists** all songs of its playlists. You can search by title or artist, or show one playlist only. Songs already in the party are grey and show their spot. The spot stays an auto spot: × and Regenerate replace your choice like any other auto song. The song that was there before isn't picked again by itself in this party.
 - **Regenerate from here:** re-picks this song and every auto song after it.
 - **Spread manual songs** (marked MANUAL) stay where they are when auto songs are replaced or regenerated. ⤒ moves one back to the end of the manual list, and × removes it together with its spot, so nothing takes its place. Starting a party from a plan or saving the plan keeps them where they are.
 
 <p>
-<img src="guide-images/25.webp" alt="Menu of an auto song: tags, Move to manual, Replace this song, Regenerate from here and Play now" width="240">
+<img src="guide-images/27.webp" alt="Menu of an auto song: tags, Move to manual, Replace this song, Choose from the mix, Regenerate from here and Play now" width="240">
+<img src="guide-images/28.webp" alt="Choosing a song for a spot: search, Fits the mix or Whole playlists, and grey songs that are already in the party" width="240">
 </p>
 
 <a id="save"></a>
@@ -358,7 +395,7 @@ Tap **Save** at the top of the party to create a new Spotify playlist of what wa
 - The name comes from a template you set in **Settings**, which can include a date placeholder. You can still change the name when you save.
 
 <p>
-<img src="guide-images/26.webp" alt="Save screen: 12 songs saved, 2 under 20 seconds, 20 never played" width="240">
+<img src="guide-images/29.webp" alt="Save screen: 12 songs saved, 2 under 20 seconds, 20 never played" width="240">
 </p>
 
 <a id="plan"></a>
@@ -373,7 +410,7 @@ Plan ahead mode builds a list for later, for example for a workshop or an event 
 2. Set the **play time** in h:mm: type it, or use **−1h**, **−30m**, **+30m** and **+1h**. Pick the blend, structure or mix for the auto songs and tap **Create plan**. With a blend, see [Fit to play time](#blend).
 3. The plan opens right away, and the app fills the auto part with songs until the list reaches the play time. While it works, a **Picking songs…** card shows its progress (loading the playlists from Spotify takes a moment the first time). The **Play time** card at the top shows the total, for example “1:31:40 of 1:30”, and how many songs are manual and auto.
 4. Edit the list with the usual actions: add songs, reorder or remove manual songs, move auto songs to manual, replace them, or regenerate from a song onward. After each change the app adds or removes auto songs at the end, so the list stays at the play time. Tap **Change** on the Play time card to make it longer or shorter.
-5. **Spread manual songs** if they shouldn't all play at the start: **⇅** on a manual song moves it to a random spot among the auto songs, and **⇅ Spread all manual songs** spreads all of them evenly, never two in a row. Spread songs show **MANUAL**, keep their spot when auto songs change, and stay in the list when the play time gets shorter. **⤒** moves one back to the manual list, and **⤒ Bring back** next to the Manual heading moves all of them back at once; their spots close and no auto songs are added.
+5. **Spread manual songs** if they shouldn't all play at the start: **⇅** on a manual song moves it to a random spot among the auto songs, and **⇅ Spread all manual songs** spreads all of them evenly, never two in a row. To choose the place yourself, tap the song and then **Choose the spot**, or **↕** on a spread song. Spread songs show **MANUAL**, keep their spot when auto songs change, and stay in the list when the play time gets shorter. **⤒** moves one back to the manual list, and **⤒ Bring back** next to the Manual heading moves all of them back at once; their spots close and no auto songs are added.
 6. Tap **⤓ Save whole list to Spotify**. Unlike a live party, this saves **every song** of the list in order, not only played ones. You can choose a private or public playlist. The plan stays in the app, so you can change it and save again.
 
 **Listen through a plan:** the player at the bottom of a plan plays its songs in order without using them up: the plan doesn't change, nothing counts as played, and the next song simply follows. Press **▶** to start at the top, or tap a song and choose **Listen from here** or **Listen from 25 %**. **⏮** and **⏭** go to the previous or next song, and **⏭ 25%** jumps to the next song a quarter of the way in, to check songs quickly. The song you're hearing is marked ▶ in the list. While it plays, **Tap bpm** next to the song opens the tap pad to set its tempo, just like in the party player. **Stop** pauses Spotify and ends listening. If you remove or replace the song you're listening to, its replacement plays right away, from 25 %.
@@ -387,9 +424,9 @@ In the party list, plans show “Plan” with their play time.
 **Delete a plan or party:** tap its name at the top of the party screen and choose **Delete this plan** (or **Delete this party**), or long-press it on the Parties tab and choose **Delete**. The app asks first. A playlist already saved to Spotify stays there.
 
 <p>
-<img src="guide-images/27.webp" alt="New plan: name, play time in h:mm with buttons, and the blend, structure or mix for the auto songs" width="240">
-<img src="guide-images/28.webp" alt="A plan with its play time, the blend stretched to 1:30, the song being listened to, and the save, refill and start buttons" width="240">
-<img src="guide-images/29.webp" alt="Saving all 28 songs of the plan as a private playlist" width="240">
+<img src="guide-images/30.webp" alt="New plan: name, play time in h:mm with buttons, the blend, structure or mix for the auto songs, and Prefer recently added songs" width="240">
+<img src="guide-images/31.webp" alt="A plan with its play time, the blend stretched to 1:30, the song being listened to, and the save, refill and start buttons" width="240">
+<img src="guide-images/32.webp" alt="Saving all 28 songs of the plan as a private playlist" width="240">
 </p>
 
 <a id="bpm"></a>
@@ -414,9 +451,9 @@ Turn on **Try to get song BPM from online sources** in Settings to see an estima
 - **Tap through:** on the playlist screen, tap **▶ Start with the first song** to go through the list song by song, each playing from 25 %. **Use … & next** or **✓ Confirm … & next** saves and moves on, **Skip** goes on without saving, **Stop** ends it. If a song can't be played, a message says why; tap **Try again** once Spotify is open. Tags you tap at the top are saved right away; if you only set tags, **Next ⏭** moves on. After **Find new songs**, the same screen opens for the songs you just added, with the filter **Just added**.
 
 <p>
-<img src="guide-images/30.webp" alt="Tap through: song 1 of 31 with its tags, Confirm and next, the tap pad at 129 bpm, Skip, and Use and next" width="240">
-<img src="guide-images/31.webp" alt="Menu of the song playing in a party: its tags and the tap pad at 130 bpm with half, double, Reset taps and Use" width="240">
-<img src="guide-images/32.webp" alt="Tempo panel for one song of a playlist: From 25%, Confirm 128 and the tap pad" width="240">
+<img src="guide-images/33.webp" alt="Tap through: song 1 of 31 with its tags, Confirm and next, the tap pad at 129 bpm, Skip, and Use and next" width="240">
+<img src="guide-images/34.webp" alt="Menu of the song playing in a party: its tags and the tap pad at 130 bpm with half, double, Reset taps and Use" width="240">
+<img src="guide-images/35.webp" alt="Tempo panel for one song of a playlist: From 25%, Confirm 128 and the tap pad" width="240">
 </p>
 
 <a id="settings"></a>
@@ -442,9 +479,9 @@ Everything on the **Settings** tab is stored on this device.
 The app version is shown at the bottom of Settings and on the login page.
 
 <p>
-<img src="guide-images/33.webp" alt="Settings, top: backup playlist, songs planned ahead, artist spacing, queue next song early, keep the screen on, playlist name" width="240">
-<img src="guide-images/34.webp" alt="Settings, middle: song details, song tags, song tempo and backup" width="240">
-<img src="guide-images/35.webp" alt="Settings, bottom: export and import, tempos, read the docs, account and version 0.89" width="240">
+<img src="guide-images/36.webp" alt="Settings, top: backup playlist, songs planned ahead, artist spacing, queue next song early, keep the screen on, playlist name" width="240">
+<img src="guide-images/37.webp" alt="Settings, middle: song details, song tags, song tempo and backup" width="240">
+<img src="guide-images/38.webp" alt="Settings, bottom: export and import, tempos, read the docs, account and version 0.9" width="240">
 </p>
 
 <a id="backup"></a>
@@ -469,4 +506,4 @@ Then log in to Spotify again if the app asks. Don't rely on the phone's backup a
 
 ---
 
-*DanceHost user guide, version 0.89. Spotify is a trademark of Spotify AB, and this app isn't made or endorsed by Spotify.*
+*DanceHost user guide, version 0.9. Spotify is a trademark of Spotify AB, and this app isn't made or endorsed by Spotify.*

@@ -5,7 +5,7 @@ import { followLive, followPreview, NOTHING_SEEN, POLL_MS, PREFETCH_MS, seen, ty
 import type { GeneratorContext } from '../engine/generator';
 import * as P from '../engine/party';
 import { numberedName } from '../engine/names';
-import type { GeneratorSource, PartyItem, PartyState, Track } from '../engine/types';
+import type { GeneratorSource, PartyItem, PartyState, RecentPreference, Track } from '../engine/types';
 import { restoreItems } from '../engine/restore';
 import { mergeParties } from '../lib/backup';
 import { describe } from '../lib/errors';
@@ -54,7 +54,12 @@ interface PartyValue {
   parties: PartyState[];
   openParty: (id: string) => void;
   /** planMs: plan-ahead mode, filled up to this play time (ms); null for a live party. */
-  createParty: (name: string, source: GeneratorSource | null, planMs?: number | null) => Promise<void>;
+  createParty: (
+    name: string,
+    source: GeneratorSource | null,
+    planMs?: number | null,
+    recent?: RecentPreference | null,
+  ) => Promise<void>;
   /** Plan-ahead mode: changes the play time and refills or trims the auto songs. */
   setPlanMs: (ms: number) => Promise<void>;
   /** Plan with a blend: stretch the blend over the plan's play time (new songs follow). */
@@ -83,7 +88,8 @@ interface PartyValue {
   /** Progress while song tempos are looked up for BPM-filtered mixes. */
   bpmProgress: { done: number; total: number } | null;
 
-  setSource: (source: GeneratorSource | null) => Promise<void>;
+  /** Changes where auto songs come from and the preference for recent songs, and picks all upcoming ones again. */
+  setSource: (source: GeneratorSource | null, recent?: RecentPreference | null) => Promise<void>;
   refill: () => Promise<void>;
   /** group: songs added together with the same group undo together. */
   addSong: (track: Track, group?: string) => void;
@@ -97,6 +103,10 @@ interface PartyValue {
   /** Moves all spread songs back to the manual list. */
   bringBack: () => void;
   replaceAuto: (key: string) => Promise<void>;
+  /** Puts a song the user chose into an auto slot; the slot stays as it is otherwise. */
+  chooseAuto: (key: string, choice: { track: Track; playlistId: string; entryIndex: number }) => Promise<void>;
+  /** Puts a manual song among the auto songs, before the song beforeKey (null: at the end). */
+  placeManual: (key: string, beforeKey: string | null) => void;
   regenerateFrom: (key: string) => Promise<void>;
 
   playback: PlaybackState | null;
@@ -1155,9 +1165,9 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
       setPoolWarnings([]);
       show(p);
     },
-    createParty: (name, source, planMs = null) => {
+    createParty: (name, source, planMs = null, recent = null) => {
       dataRef.current.clearPools();
-      return addAndFill(P.createParty(name, source, planMs));
+      return addAndFill(P.createParty(name, source, planMs, recent));
     },
     playAgain: async (id) => {
       const p = find(id);
@@ -1167,7 +1177,7 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
       const p = find(id);
       if (p)
         await addAndFill({
-          ...P.createParty(freshName(p.name), p.source, p.planMs ?? null),
+          ...P.createParty(freshName(p.name), p.source, p.planMs ?? null, p.recent),
           blendFit: p.blendFit,
         });
     },
@@ -1231,9 +1241,11 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
         if (wasLive && !liveIdRef.current) goLive(id);
       });
     },
-    setSource: async (source) => {
-      remember('Mix changed');
-      await run(partyRef.current.id, (s, ctx) => P.setSource(s, source, ctx, lookahead()), source);
+    setSource: async (source, recent) => {
+      const now = partyRef.current.source;
+      const same = now?.kind === source?.kind && now?.id === source?.id;
+      remember(same ? 'New songs picked' : 'Mix changed');
+      await run(partyRef.current.id, (s, ctx) => P.setSource(s, source, ctx, lookahead(), recent), source);
     },
     refill: async () => {
       await run(partyRef.current.id, (s, ctx) => P.topUp(s, ctx, lookahead()));
@@ -1302,6 +1314,22 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
       await run(id, (s, ctx) => P.topUp(P.removeAuto(s, key, ctx), ctx, lookahead()));
       // Plan: the song being listened to was replaced: listen to the new one, a quarter in.
       if (listening && partyRef.current.id === id && shownPreviewKey() === key) await playInstead(idx);
+    },
+    chooseAuto: async (key, choice) => {
+      const id = partyRef.current.id;
+      const idx = P.allItems(partyRef.current).findIndex((i) => i.key === key);
+      if (idx < 0) return;
+      const listening = shownPreviewKey() === key;
+      remember('Song chosen');
+      await run(id, (s, ctx) => P.chooseAuto(s, key, choice, ctx));
+      if (listening && partyRef.current.id === id && shownPreviewKey() === key) await playInstead(idx);
+    },
+    placeManual: (key, beforeKey) => {
+      const s = partyRef.current;
+      const next = P.placeManual(s, key, beforeKey);
+      if (next === s) return;
+      remember(`Song moved to position ${P.upcomingItems(next).findIndex((i) => i.key === key) + 1}`);
+      put(next);
     },
     regenerateFrom: async (key) => {
       remember('Songs regenerated');

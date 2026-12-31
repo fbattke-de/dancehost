@@ -10,9 +10,10 @@ import { TagChips } from '../components/SongTags';
 import { Badge, Banner, Button, colors, confirm, IconButton, Loading, styles } from '../components/ui';
 import { PlanTimeInput } from '../components/PlanTime';
 import * as P from '../engine/party';
-import type { PartyItem } from '../engine/types';
+import type { PartyItem, RecentPreference } from '../engine/types';
 import { blendAt, blendScale, filterText, hasFilter } from '../engine/generator';
 import { BlendChart, mixColors, targetColors } from '../components/Blend';
+import { RecentSongs } from '../components/RecentSongs';
 import { SourceActions } from '../components/SourcePicker';
 import { blendSummary, formatHm, sourceLabel as labelOf, targetName } from '../lib/rules';
 import { useData } from '../state/data';
@@ -33,6 +34,13 @@ export default function PartyScreen() {
     if (!sheetKey) setShowActions(false);
   }, [sheetKey]);
   const [sourceOpen, setSourceOpen] = useState(false);
+  /** The preference for recent songs in the source sheet, until it is applied. */
+  const [recent, setRecent] = useState<RecentPreference | null>(null);
+  const openSource = () => {
+    setRecent(party.party.recent ?? null);
+    setSourceOpen(true);
+  };
+  const recentChanged = recent?.days !== s.recent?.days || recent?.percent !== s.recent?.percent;
   const [renameOpen, setRenameOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [endOpen, setEndOpen] = useState(false);
@@ -167,10 +175,13 @@ export default function PartyScreen() {
       ]}
     >
       <View style={{ flex: 1, minWidth: 0, paddingVertical: 6 }}>
-        <Text numberOfLines={1} style={[styles.text, { fontWeight: '500' }]}>
-          {opts.kind === 'current' || (plan && party.previewKey === item.key) ? '▶ ' : ''}
-          {item.track.name}
-        </Text>
+        <View style={[styles.row, { gap: 6 }]}>
+          <Text numberOfLines={1} style={[styles.text, { fontWeight: '500', flexShrink: 1 }]}>
+            {opts.kind === 'current' || (plan && party.previewKey === item.key) ? '▶ ' : ''}
+            {item.track.name}
+          </Text>
+          {item.isNew && opts.kind !== 'history' ? <Badge label="NEW" color={colors.ok} /> : null}
+        </View>
         <View style={[styles.row, { gap: 6, marginTop: 2 }]}>
           {item.auto && !item.spread && opts.kind !== 'history' && !detailed ? autoBadge(item) : null}
           <Text numberOfLines={1} style={[styles.muted, { flexShrink: 1 }]}>
@@ -211,6 +222,9 @@ export default function PartyScreen() {
       ) : null}
       {opts.kind === 'auto' ? (
         <>
+          {P.isSpread(item) ? (
+            <IconButton label="↕" onPress={() => router.push(`/choose-spot?key=${encodeURIComponent(item.key)}`)} />
+          ) : null}
           <IconButton label="⤒" color={colors.manual} onPress={() => party.keepAuto(item.key)} />
           <IconButton label="✕" color={colors.muted} onPress={() => party.replaceAuto(item.key)} />
         </>
@@ -413,7 +427,7 @@ export default function PartyScreen() {
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
         <View style={[styles.row, { paddingHorizontal: 6, paddingTop: 18, paddingBottom: 10 }]}>
           <IconButton label="‹" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} />
-          <Pressable style={{ flex: 1, minWidth: 0 }} onPress={() => setSourceOpen(true)}>
+          <Pressable style={{ flex: 1, minWidth: 0 }} onPress={openSource}>
             <View style={[styles.row, { gap: 8 }]}>
               <Text style={[styles.title, { fontSize: 24, flexShrink: 1 }]} numberOfLines={1}>
                 {s.name}
@@ -615,7 +629,7 @@ export default function PartyScreen() {
         {s.auto.map((i) => [row(i, { kind: 'auto' }), endBar(i)])}
         {!s.source ? (
           <View style={{ padding: 18 }}>
-            <Button kind="secondary" title="Choose a mix, structure or blend" onPress={() => setSourceOpen(true)} />
+            <Button kind="secondary" title="Choose a mix, structure or blend" onPress={openSource} />
           </View>
         ) : s.auto.length === 0 && !party.busy ? (
           <View style={{ padding: 18, gap: 8 }}>
@@ -891,6 +905,22 @@ export default function PartyScreen() {
                   </Text>
                 ) : null}
                 <View style={{ marginTop: 6 }}>
+                  {sheetIsSpread ||
+                  (!sheetInAuto &&
+                    !P.isLocked(s, sheetItem.key) &&
+                    sheetItem.key !== s.currentKey &&
+                    s.auto.length > 0) ? (
+                    <SheetAction
+                      icon="↕"
+                      color={colors.manual}
+                      label="Choose the spot"
+                      detail="You choose its place among the auto songs."
+                      onPress={() => {
+                        setSheetKey(null);
+                        router.push(`/choose-spot?key=${encodeURIComponent(sheetItem.key)}`);
+                      }}
+                    />
+                  ) : null}
                   {sheetIsSpread ? (
                     <>
                       <SheetAction
@@ -940,6 +970,16 @@ export default function PartyScreen() {
                         onPress={() => {
                           party.replaceAuto(sheetItem.key);
                           setSheetKey(null);
+                        }}
+                      />
+                      <SheetAction
+                        icon="☰"
+                        color={colors.auto}
+                        label="Choose from the mix…"
+                        detail="You pick the song for this spot."
+                        onPress={() => {
+                          setSheetKey(null);
+                          router.push(`/choose-song?key=${encodeURIComponent(sheetItem.key)}`);
                         }}
                       />
                       <SheetAction
@@ -1033,10 +1073,23 @@ export default function PartyScreen() {
         <>
           <Text style={[styles.title, { fontSize: 18 }]}>Auto songs come from</Text>
           <Text style={styles.muted}>Changing this regenerates all upcoming auto songs.</Text>
+          <RecentSongs source={s.source} value={recent} onChange={setRecent} />
+          {s.source && recentChanged ? (
+            <View style={{ marginTop: 10, gap: 6 }}>
+              <Button
+                title="Apply and pick new songs"
+                onPress={() => {
+                  party.setSource(s.source, recent);
+                  setSourceOpen(false);
+                }}
+              />
+              <Text style={styles.muted}>Or choose a source below to change both.</Text>
+            </View>
+          ) : null}
           <SourceActions
             data={data}
             onPick={(src) => {
-              party.setSource(src);
+              party.setSource(src, recent);
               setSourceOpen(false);
             }}
           />

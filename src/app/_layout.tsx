@@ -42,6 +42,8 @@ function Gate() {
                 options={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}
               />
               <Stack.Screen name="search" options={{ title: 'Add to manual list' }} />
+              <Stack.Screen name="choose-song" options={{ title: 'Choose a song' }} />
+              <Stack.Screen name="choose-spot" options={{ title: 'Choose the spot' }} />
               <Stack.Screen name="save" options={{ title: 'Save party to Spotify' }} />
               <Stack.Screen name="ruleset/[id]" options={{ title: 'Mix' }} />
               <Stack.Screen name="structure/[id]" options={{ title: 'Structure' }} />

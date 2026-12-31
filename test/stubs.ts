@@ -7,6 +7,8 @@ export const device = {
   os: 'android' as 'android' | 'ios' | 'web',
   store: new Map<string, string>(),
   secrets: new Map<string, string>(),
+  /** Files on the phone, by path. */
+  files: new Map<string, string>(),
   /** Storage keys whose next reads fail (key: how many times). */
   failReads: new Map<string, number>(),
   /** A storage key that is only read once `until` is done. */
@@ -20,6 +22,7 @@ export const device = {
 export function resetDevice() {
   Object.assign(device, { os: 'android', awake: false, service: false, remote: null, slowRead: null });
   device.store.clear();
+  device.files.clear();
   nav.went = [];
   nav.params = {};
   nav.blocked.clear();
@@ -131,6 +134,39 @@ export const deactivateKeepAwake = async () => void (device.awake = false);
 export const getItemAsync = async (k: string) => device.secrets.get(k) ?? null;
 export const setItemAsync = async (k: string, v: string) => void device.secrets.set(k, v);
 export const deleteItemAsync = async (k: string) => void device.secrets.delete(k);
+
+export const Paths = { document: 'document', cache: 'cache' };
+const joined = (parts: (string | { uri: string })[]) =>
+  parts.map((p) => (typeof p === 'string' ? p : p.uri)).join('/');
+export class Directory {
+  uri: string;
+  exists = true;
+  constructor(...parts: (string | { uri: string })[]) {
+    this.uri = joined(parts);
+  }
+  create() {}
+}
+export class File {
+  uri: string;
+  constructor(...parts: (string | { uri: string })[]) {
+    this.uri = joined(parts);
+  }
+  get exists() {
+    return device.files.has(this.uri);
+  }
+  create() {
+    device.files.set(this.uri, '');
+  }
+  delete() {
+    device.files.delete(this.uri);
+  }
+  async write(text: string) {
+    device.files.set(this.uri, text);
+  }
+  async text() {
+    return device.files.get(this.uri)!;
+  }
+}
 
 export class AuthRequest {}
 export const ResponseType = { Code: 'code' };

@@ -1,4 +1,4 @@
-import { addKeys, artistKeys, songKeys } from './songKey';
+import { addKeys, artistKeys, isUsed, songKeys } from './songKey';
 import {
   addedWithin,
   blendScale,
@@ -334,6 +334,19 @@ export function removeAuto(state: PartyState, key: string, ctx: GeneratorContext
   const auto = [...without.auto];
   if (replacement) auto.splice(idx, 0, replacement);
   return planned({ ...without, auto }, ctx);
+}
+
+/** The upcoming auto songs that are the same song as `track` (any version of it). Spread manual songs don't count. */
+export function autoCopies(state: PartyState, track: Track): PartyItem[] {
+  const keys = new Set(songKeys(track));
+  return state.auto.filter((i) => !isSpread(i) && isUsed(i.track, keys));
+}
+
+/** After the user added `track` by hand: replaces its upcoming auto copies, so it doesn't play twice. */
+export function replaceCopies(state: PartyState, track: Track, ctx: GeneratorContext, lookahead?: number): PartyState {
+  let out = state;
+  for (const copy of autoCopies(state, track)) out = removeAuto(out, copy.key, ctx);
+  return topUp(out, ctx, lookahead);
 }
 
 /**

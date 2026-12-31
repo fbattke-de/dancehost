@@ -198,3 +198,39 @@ test('the preference can be changed later, for the same mix or together with ano
   assert.equal(off.recent, null);
   assert.ok(off.auto.every((i) => !i.isNew));
 });
+
+test('adding a song by hand replaces its upcoming auto copy, in the same spot with the same mix', () => {
+  const ctx = context({ a: range(60).map((n) => song('a', n)) }, mix('A', ['a', 100]));
+  const s = P.topUp(P.createParty('p', from('A')), ctx, 8);
+  const old = s.auto[3];
+  // Another release of the same song.
+  const track = { ...old.track, id: 'other', uri: 'spotify:track:other', name: `${old.track.name} - 2003 Remaster` };
+  const added = P.addManual(s, track);
+  assert.deepEqual(
+    P.autoCopies(added, track).map((i) => i.key),
+    [old.key],
+  );
+  const next = P.replaceCopies(added, track, ctx, 8);
+  assert.equal(next.auto.length, 8);
+  assert.deepEqual(
+    next.auto.map((i, at) => i.key === s.auto[at].key),
+    range(8).map((n) => n !== 3),
+  );
+  assert.equal(next.auto[3].rulesetId, old.rulesetId);
+  assert.equal(next.auto[3].patternIndex, old.patternIndex);
+  assert.deepEqual(P.autoCopies(next, track), []);
+  assert.equal(next.manual[0].track, track);
+});
+
+test('spread manual songs and played songs are not touched when the same song is added again', () => {
+  const ctx = context({ a: range(60).map((n) => song('a', n)) }, mix('A', ['a', 100]));
+  let s = P.topUp(P.createParty('p', from('A')), ctx, 6);
+  const played = s.auto[0];
+  s = P.startItem(s, played.key, ctx, 6);
+  s = P.addManual(s, song('m', 1));
+  s = P.placeManual(s, s.manual[1].key, s.auto[2].key);
+  for (const track of [song('m', 1), played.track]) {
+    const again = P.addManual(s, track);
+    assert.equal(P.replaceCopies(again, track, ctx, 6), again);
+  }
+});

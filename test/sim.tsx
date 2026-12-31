@@ -60,8 +60,17 @@ export class FakeSpotify {
   private context: string | null = null;
   /** Every song that started, in order. */
   started: string[] = [];
+  /** The same with the time. */
+  starts: { id: string; at: number }[] = [];
   /** How long each song was heard (ms). */
   heard: Record<string, number> = {};
+  /** The phone's media sound is off, and how long each song was really audible (ms). */
+  muted = false;
+  audible: Record<string, number> = {};
+  setMuted(on: boolean) {
+    this.catchUp();
+    this.muted = on;
+  }
   /** Commands received: play, queue, pause, resume. */
   commands: string[] = [];
   checks = 0;
@@ -83,10 +92,11 @@ export class FakeSpotify {
     return id(this.uri);
   }
   private autoplaySong = (n: number) => `spotify:track:autoplay${n}`;
-  private begin(uri: string) {
+  private begin(uri: string, at = Date.now()) {
     this.uri = uri;
     this.pos = 0;
     this.started.push(id(uri)!);
+    this.starts.push({ id: id(uri)!, at });
   }
   private catchUp() {
     const now = Date.now();
@@ -94,13 +104,14 @@ export class FakeSpotify {
       const left = SONG - this.pos;
       const name = id(this.uri)!;
       this.heard[name] = (this.heard[name] ?? 0) + Math.min(left, now - this.at);
+      if (!this.muted) this.audible[name] = (this.audible[name] ?? 0) + Math.min(left, now - this.at);
       if (now - this.at < left) {
         this.pos += now - this.at;
         break;
       }
       this.at += left;
       const next = this.queued.shift() ?? (this.autoplay ? this.autoplaySong(this.auto++) : null);
-      if (next) this.begin(next);
+      if (next) this.begin(next, this.at);
       else {
         this.pos = SONG;
         this.playing = false;

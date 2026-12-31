@@ -87,6 +87,8 @@ export async function stopPartyService(): Promise<void> {
     iosAudio = false;
     return;
   }
+  // Without the service, Android 17 would ignore bringing the sound back.
+  AppRemote?.unmute?.();
   const s = get();
   if (!s?.isRunning()) return;
   await s.stop().catch(() => undefined);

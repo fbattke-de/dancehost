@@ -16,6 +16,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
  */
 class SpotifyAppRemoteModule : Module() {
   private var remote: SpotifyAppRemote? = null
+  private var phoneMute: PhoneMute? = null
 
   private fun stateMap(s: PlayerState): Map<String, Any?> = mapOf(
     "trackUri" to s.track?.uri,
@@ -42,6 +43,15 @@ class SpotifyAppRemoteModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("SpotifyAppRemote")
+
+    // Also brings the sound back if the app was closed while it was off.
+    OnCreate { phoneMute = appContext.reactContext?.let { PhoneMute(it.applicationContext) }?.also { it.unmute() } }
+    OnActivityEntersForeground { phoneMute?.unmute() }
+    OnActivityDestroys { phoneMute?.unmute() }
+    OnDestroy { phoneMute?.unmute() }
+
+    Function("mute") { phoneMute?.mute() == true }
+    Function("unmute") { phoneMute?.unmute() }
 
     Function("isSpotifyInstalled") {
       SpotifyAppRemote.isSpotifyInstalled(appContext.reactContext ?: return@Function false)

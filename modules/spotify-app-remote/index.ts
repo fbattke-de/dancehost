@@ -21,6 +21,13 @@ interface Native {
   resume(): Promise<void>;
   seekTo(ms: number): Promise<void>;
   getPlayerState(): Promise<RemotePlayerState>;
+  /**
+   * Android only: turns the phone's media sound off for at most 4 seconds (longer when called
+   * again). False when it stays on. iOS doesn't let apps change the volume.
+   */
+  mute?(): boolean;
+  /** Android only: brings the sound back as it was. */
+  unmute?(): void;
   /** iOS only: the bundle ID this app is installed with (sideloading tools change it when signing). */
   getBundleId?(): string;
   /** iOS only: the access token (with app-remote-control) to connect with. */

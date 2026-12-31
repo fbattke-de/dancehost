@@ -49,20 +49,35 @@ export function seen(pb: Report | null, now: number): Seen {
  * Where the song should be by now. Checks can be missed while the phone sleeps or the connection
  * drops, so this goes on from the last known position.
  */
-function expectedProgress(prev: Seen, now: number): number {
+export function expectedProgress(prev: Seen, now: number): number {
   return prev.playing ? prev.progress + (now - prev.at) : prev.progress;
 }
 
 /**
- * The next song is the same as the current one: only a jump from the end back to the start shows
- * that Spotify went on to it.
+ * The same song was next in Spotify's queue: only a jump from the end back to the start shows that
+ * Spotify went on to it.
  */
 function startedOver(pb: Report, prev: Seen, now: number, durationMs: number): boolean {
+  if (prev.uri !== pb.trackUri || !pb.isPlaying) return false;
+  const expected = expectedProgress(prev, now);
+  // Also when the checks stopped for a while: it is where it would be if it started at the end.
+  if (expected > durationMs && Math.abs(expected - durationMs - pb.progressMs) < 3000) return true;
+  return expected > durationMs - 5000 && pb.progressMs < prev.progress - 5000;
+}
+
+/**
+ * The song jumped back to its start in the middle, and not by this app: somebody pressed next in
+ * Spotify while the same song waited in its queue, or went back to the start there.
+ */
+export function jumpedToStart(pb: Report | null, prev: Seen, now: number, durationMs: number): boolean {
   return (
-    prev.uri === pb.trackUri &&
-    expectedProgress(prev, now) > durationMs - 5000 &&
+    !!pb &&
     pb.isPlaying &&
-    pb.progressMs < prev.progress - 5000
+    prev.playing &&
+    prev.uri === pb.trackUri &&
+    expectedProgress(prev, now) <= durationMs - 5000 &&
+    pb.progressMs <= now - prev.at + 500 &&
+    pb.progressMs < prev.progress - 2000
   );
 }
 
@@ -149,6 +164,7 @@ export function followLive(i: LiveInput): LiveDecision | null {
   const ended =
     now > i.ignoreEndUntil &&
     (stoppedAtEnd ||
+      (!holding && !!pb && startedOver(pb, prev, now, cur.track.durationMs)) ||
       (wasNearEnd &&
         (!pb || !onCurrent || (!pb.isPlaying && pb.progressMs < 3000) || pb.progressMs < prev.progress - 5000)));
   if (ended) {
@@ -238,7 +254,10 @@ export function followPreview(i: PreviewInput): PreviewStep {
     return { kind: 'followQueued', key: next.key };
   if (now - i.startedAt < 2500) return { kind: 'none' }; // just started: Spotify may not report it yet
   const onCur = pb.trackUri === cur.track.uri;
-  if (!onCur && prev.uri === cur.track.uri && expectedProgress(prev, now) > cur.track.durationMs - 5000)
+  if (
+    startedOver(pb, prev, now, cur.track.durationMs) ||
+    (!onCur && prev.uri === cur.track.uri && expectedProgress(prev, now) > cur.track.durationMs - 5000)
+  )
     return { kind: 'replace', key: next?.key ?? null };
   if (onCur && pb.isPlaying && next && !i.queued && i.prefetchNext) return { kind: 'queue', item: next };
   if (onCur && !pb.isPlaying && pb.progressMs > cur.track.durationMs - 3000 && next)

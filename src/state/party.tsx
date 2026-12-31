@@ -1,8 +1,19 @@
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { followLive, followPreview, NOTHING_SEEN, POLL_MS, PREFETCH_MS, seen, type Seen } from '../engine/follow';
+import {
+  followLive,
+  followPreview,
+  expectedProgress,
+  jumpedToStart,
+  NOTHING_SEEN,
+  POLL_MS,
+  PREFETCH_MS,
+  seen,
+  type Seen,
+} from '../engine/follow';
 import type { GeneratorContext } from '../engine/generator';
+import { OwnQueue, type OwnSong } from '../engine/ownQueue';
 import * as P from '../engine/party';
 import { numberedName } from '../engine/names';
 import type { GeneratorSource, PartyItem, PartyState, RecentPreference, Track } from '../engine/types';
@@ -10,9 +21,9 @@ import { restoreItems } from '../engine/restore';
 import { mergeParties } from '../lib/backup';
 import { describe } from '../lib/errors';
 import { startPartyService, stopPartyService } from '../lib/partyService';
-import { Player, type PlayerMode } from '../lib/player';
+import { DirectTimeout, Player, type PlayerMode } from '../lib/player';
 import { PlaylistIncomplete, SpotifyError, type Device, type PlaybackState } from '../lib/spotify';
-import { KEYS, setJSON } from '../lib/storage';
+import { getJSON, KEYS, setJSON } from '../lib/storage';
 import { isNoDevice } from '../lib/wakeSpotify';
 import { useAuth } from './auth';
 import { buildContext } from './context';
@@ -148,14 +159,32 @@ const QUEUE_SHOWS_MS = 1_500;
 const QUEUE_LIST_MAX = 20;
 /** How long starting a song may wait for Spotify's queue; then it starts directly. */
 const QUEUE_READ_MS = 1_200;
-/** Passing leftover songs starts this much earlier than a plain switch, so the skips arrive before the song ends. */
-const SKIP_EARLY_MS = 600;
 /** A look at the queue taken just before the end of a song is good for this long. */
-const PEEK_MS = 4_000;
+const PEEK_MS = 10_000;
+/** The queue is checked this long before the end of each song. */
+const CHECK_QUEUE_MS = 8_000;
+/** Skipping to a song in the queue: this many more songs than known may wait in front of it. */
+const EXTRA_SKIPS = 2;
+/** Spotify's queue couldn't be read: starting a song doesn't wait for it again this soon. */
+const UNREADABLE_MS = 60_000;
+/** Clearing the queue: at most this many songs are passed. */
+const CLEAR_MAX = 60;
+/** After a skip, what plays is looked at this often (the Spotify app on the phone answers at once), for so long. */
+const SKIP_LOOK_MS = { direct: 40, online: 100 };
+const SKIP_WAIT_MS = 1_000;
+/** Right after a song should have ended, look this often whether it has, up to so many times. */
+const END_LOOK_MS = { direct: 40, online: 100 };
+const END_LOOKS = 30;
 /** Two taps on "next" closer than this are one. */
 const DOUBLE_TAP_MS = 800;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** How many times in a row the song stands first in the list. */
+const copiesFirst = (list: string[], uri: string) => {
+  const i = list.findIndex((u) => u !== uri);
+  return i < 0 ? list.length : i;
+};
 
 export function PartyProvider({ children }: { children: React.ReactNode }) {
   const { client, loggedIn, clientId } = useAuth();
@@ -354,17 +383,67 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
   const queuedNext = useRef<string | null>(null);
   /** Songs that don't belong there wait in Spotify's queue in front of the party's next song. */
   const leftovers = useRef(false);
-  /** Songs this app put into Spotify's queue. */
-  const queuedByApp = useRef(new Set<string>());
+  /** What this app put into Spotify's queue; saved, so it survives closing the app. */
+  const ownRef = useRef<OwnQueue | null>(null);
+  ownRef.current ??= new OwnQueue((songs) => void setJSON(KEYS.ownQueue, songs));
+  const own = ownRef.current;
+  useEffect(() => {
+    void getJSON<OwnSong[]>(KEYS.ownQueue, []).then((songs) => {
+      if (Array.isArray(songs) && songs.length) own.restore(songs, Date.now());
+    });
+  }, [own]);
+  /** The song (and its next one) for which the queue was checked near the end. */
+  const checkedDuring = useRef<string | null>(null);
+  /** When Spotify's queue last couldn't be read (0: it could). */
+  const unreadableAt = useRef(0);
+  /** Songs that nobody here knows about may wait in Spotify's queue: it wasn't cleared yet (see clearInto). */
+  const uncleared = useRef(true);
   /** What waited in the queue just before the end of the song. */
   const peek = useRef<{ at: number; waiting: string[] } | null>(null);
 
-  /** Songs waiting in Spotify's queue, or null when it can't be read (in time). */
-  const readQueue = async (limitMs?: number): Promise<string[] | null> => {
-    const read = client.upcoming().catch(() => null);
-    const waiting = await (limitMs ? Promise.race([read, sleep(limitMs).then(() => null)]) : read);
-    if (waiting) for (const u of queuedByApp.current) if (!waiting.includes(u)) queuedByApp.current.delete(u);
-    return waiting;
+  /** Spotify's last list with everything the app queued in it, and the song that played then. */
+  const listSeen = useRef<{ playing: string | null; list: string[] } | null>(null);
+
+  const listLookAt = useRef(0);
+  /** What was last seen playing, in the plan listened to or in the party. */
+  const seenLast = () => (previewRef.current.key ? previewLast.current : last.current);
+
+  /** Spotify's own list of the waiting songs, or null when it can't be read (no internet). */
+  const listed = async (): Promise<string[] | null> => {
+    try {
+      const list = await client.upcoming();
+      unreadableAt.current = 0;
+      // A full list may not show everything.
+      if (list.length < QUEUE_LIST_MAX) own.compare(list, Date.now());
+      // Not just after the start of a song: a list that lags still has that song in it.
+      const now = seenLast();
+      const current = own.uris.every((u) => list.includes(u)) && expectedProgress(now, Date.now()) > 6000;
+      listSeen.current = current ? { playing: now.uri, list } : null;
+      return list;
+    } catch {
+      unreadableAt.current = Date.now();
+      return null;
+    }
+  };
+  /** Songs waiting in Spotify's queue; what this app queued when that can't be read (in time). */
+  const readQueue = async (limitMs?: number): Promise<string[]> => {
+    if (limitMs && Date.now() - unreadableAt.current < UNREADABLE_MS) return own.uris;
+    const list = await (limitMs ? Promise.race([listed(), sleep(limitMs).then(() => null)]) : listed());
+    if (!list) unreadableAt.current = Date.now(); // Also when it took too long.
+    return list ?? own.uris;
+  };
+  /** Sends a song to Spotify's queue and keeps track of it. */
+  const sendToQueue = async (uri: string) => {
+    listSeen.current = null;
+    own.add(uri, Date.now());
+    try {
+      await player.queue(uri, deviceRef.current);
+    } catch (e) {
+      // No answer: it may have arrived. Otherwise Spotify refused it.
+      if (e instanceof DirectTimeout || (e instanceof SpotifyError && e.status === 0)) own.notConfirmed(uri);
+      else own.remove(uri);
+      throw e;
+    }
   };
 
   /**
@@ -390,24 +469,18 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
     const waiting = await readQueue();
     if (!stillNext()) return 'failed';
     // Already there: once more would play it twice. (The current song in the list says nothing.)
-    if (
-      waiting &&
-      ((waiting[0] === uri && last.current.uri !== uri) || (queuedByApp.current.has(uri) && waiting.includes(uri)))
-    )
-      return place(waiting);
-    // Can't look: go by what was seen last.
-    if (!waiting && leftovers.current) return 'behind';
+    if ((waiting[0] === uri && seenLast().uri !== uri) || own.has(uri))
+      return place(waiting.includes(uri) ? waiting : own.uris);
     try {
-      await player.queue(uri, deviceRef.current);
+      await sendToQueue(uri);
     } catch {
       return 'failed';
     }
-    queuedByApp.current.add(uri);
-    if (waiting?.length) {
+    if (waiting.length) {
       for (let i = 0; i < 2; i++) {
         await sleep(QUEUE_SHOWS_MS);
-        const list = await client.upcoming().catch(() => null);
-        if (list?.includes(uri)) return place(list);
+        const list = await readQueue();
+        if (list.includes(uri)) return place(list);
       }
       // So many songs wait that it isn't in the list: the app starts it itself.
       if (waiting.length >= QUEUE_LIST_MAX) {
@@ -452,6 +525,7 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
     pausedAt.current = 0;
     single.current = null;
     oursAt.current = Date.now();
+    own.startedDirectly(uri);
     try {
       await player.play(uri, deviceRef.current, setDeviceId, recentlyPlaying(), positionMs);
     } catch (e) {
@@ -494,8 +568,12 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
    * Makes a song of the live party the current one and plays it. Nothing is loaded before that:
    * more auto songs are picked while it plays. alreadyPlaying: Spotify went on to it by itself.
    * byUser: the user started it, so there is time to clear Spotify's queue first if needed.
+   * clear: playback starts with it, so the queue is cleared in any case.
    */
-  const startPlaying = async (key: string, how: { alreadyPlaying?: boolean; byUser?: boolean } = {}) => {
+  const startPlaying = async (
+    key: string,
+    how: { alreadyPlaying?: boolean; byUser?: boolean; clear?: boolean } = {},
+  ) => {
     const id = liveIdRef.current;
     if (!id) return;
     update(id, (s) => {
@@ -516,9 +594,9 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
     last.current = { uri, progress: 0, at: Date.now(), playing: true };
     if (how.alreadyPlaying) return;
     // A check still under way may report the song before; don't take that as the new one ending.
-    ignoreEndUntil.current = Date.now() + 3000;
+    ignoreEndUntil.current = how.clear ? Infinity : Date.now() + 3000;
     try {
-      await sendPlayClean(uri, !!how.byUser, () => live()?.currentKey === key);
+      await sendPlayClean(uri, !!how.byUser, () => live()?.currentKey === key, how.clear);
     } finally {
       ignoreEndUntil.current = Date.now() + 3000;
     }
@@ -528,58 +606,206 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
    * Starts a song of the party and leaves nothing in Spotify's queue that would play before the
    * next one. mayQueue: put the song behind any leftovers first (takes about a second).
    */
-  const sendPlayClean = async (uri: string, mayQueue: boolean, stillWanted: () => boolean) => {
+  const sendPlayClean = async (uri: string, mayQueue: boolean, stillWanted: () => boolean, clear = false) => {
     // Paused, or another song or party started meanwhile: that wins.
     const wanted = () => !pausedAt.current && !previewRef.current.key && stillWanted();
-    if (await skipIntoQueue(uri, mayQueue, wanted)) return;
-    if (wanted()) await sendPlay(uri);
+    await player.quietly(async () => {
+      if (await (clear ? clearInto(uri, wanted) : skipIntoQueue(uri, mayQueue, wanted))) {
+        // Its first moment was muted: from the start again, with the sound on.
+        if (muted.current && wanted()) await player.seek(0, deviceRef.current).catch(() => undefined);
+        return;
+      }
+      // A queued song may have started just now: then it left the queue.
+      own.started((await player.playback().catch(() => null))?.trackUri);
+      if (wanted()) await sendPlay(uri);
+    });
+  };
+
+  /**
+   * A few seconds before a song ends: is the party's next song first in Spotify's queue? If it is
+   * missing, it is queued. Songs in front of it are passed once the song has ended (see
+   * skipIntoQueue).
+   */
+  const checkQueue = async (curKey: string) => {
+    const list = await listed();
+    const s = live();
+    const next = s && P.nextItem(s);
+    if (!s || s.currentKey !== curKey || !next || P.isLastSong(s)) return;
+    const uri = next.track.uri;
+    if (list?.includes(uri)) own.confirm(uri);
+    else if (list && own.isUnsure(uri)) own.remove(uri); // It never arrived.
+    // The list of Spotify doesn't show yet what was confirmed: go by our own.
+    // (A full list without it: so many songs wait in front of it that it isn't shown.)
+    const full = !!list && list.length >= QUEUE_LIST_MAX;
+    let waiting = list && (full || list.includes(uri) || !own.has(uri)) ? list : own.uris;
+    if (!waiting.includes(uri) && !own.has(uri)) {
+      await sendToQueue(uri).catch(() => undefined);
+      if (live()?.currentKey !== curKey) return;
+      const now = list?.length ? await listed() : null;
+      waiting = now && (now.includes(uri) || now.length >= QUEUE_LIST_MAX) ? now : own.uris;
+    }
+    peek.current = { at: Date.now(), waiting };
+    leftovers.current = waiting[0] !== uri || own.isUnsure(uri);
+    const still = live();
+    if (still?.currentKey !== curKey || P.nextItem(still)?.key !== next.key) return;
+    prefetchedKey.current = leftovers.current ? null : next.key;
+  };
+
+  /** The sound of the phone is off while queued songs are skipped (Android; see Player.quietly). */
+  const muted = useRef(false);
+  const mute = () => {
+    muted.current = player.mute();
+  };
+
+  /** Paused while a skip was still under way: the skip made Spotify play again. */
+  const pauseAgain = async () => {
+    if (pausedAt.current) await player.pause().catch(() => undefined);
+  };
+
+  /** One skip, and what plays then. moved: another song started (or the same one again). */
+  const skipOne = async (before: PlaybackState | null) => {
+    if (muted.current) mute(); // For longer.
+    await player.next(deviceRef.current);
+    const start = Date.now();
+    let now = before;
+    while (Date.now() - start < SKIP_WAIT_MS) {
+      await sleep(SKIP_LOOK_MS[player.mode]);
+      now = await player.playback();
+      if (now?.trackUri !== before?.trackUri || (now?.progressMs ?? 0) < (before?.progressMs ?? 0) - 500) {
+        own.started(now?.trackUri, true);
+        oursAt.current = Date.now();
+        await pauseAgain();
+        return { now, moved: true };
+      }
+    }
+    return { now, moved: false };
+  };
+
+  /**
+   * Playback starts with this song: clears everything out of Spotify's queue first. The song itself
+   * is queued, so it comes last, and then the app skips until it plays. That works without knowing
+   * what waits there: without internet, and with more songs than Spotify lists. False when there is
+   * nothing to clear or it didn't work: then start the song directly.
+   */
+  const clearInto = async (uri: string, wanted: () => boolean): Promise<boolean> => {
+    uncleared.current = true;
+    muted.current = false;
+    peek.current = null;
+    // The Spotify app on this phone answers each skip at once: no need for the list, or the internet.
+    const canRead = () => player.mode === 'online' && Date.now() - unreadableAt.current >= UNREADABLE_MS;
+    const skipBlind = async (songs: number) => {
+      for (let i = 0; i < songs && wanted(); i++) await player.next(deviceRef.current);
+      await pauseAgain();
+    };
+    try {
+      if (!own.uris.length && canRead()) {
+        // Nothing waits: Spotify lists nothing, or only the song started last, ten times.
+        const list = await readQueue(QUEUE_READ_MS);
+        if (canRead() && list.every((u) => u === list[0]) && (!list.length || list.length === 10)) return false;
+      }
+      if (!wanted()) return false;
+      // A copy the app queued before serves as well. (Two in a row couldn't be told apart.)
+      const before = own.has(uri);
+      if (!before)
+        await sendToQueue(uri).catch((e: unknown) => {
+          // Refused, for example because Spotify isn't active anywhere: starting the song wakes it up.
+          if (!own.has(uri)) throw e;
+        });
+      let max = own.isUnsure(uri) ? own.uris.indexOf(uri) + 1 : CLEAR_MAX;
+      // Online, the list shows how many songs to pass, so they go by faster.
+      for (let i = 0; i < 4 && canRead() && wanted(); i++) {
+        await sleep(i ? 600 : 300);
+        const list = await readQueue(QUEUE_READ_MS);
+        if (!canRead()) break;
+        const place = list.indexOf(uri);
+        if (place >= 0) {
+          await skipBlind(place);
+          max = 1 + EXTRA_SKIPS;
+          break;
+        }
+        max = Math.min(max, list.length + EXTRA_SKIPS);
+        // A full list without it: all of these are in front of it.
+        if (list.length >= QUEUE_LIST_MAX) await skipBlind(list.length);
+      }
+      let pb = await player.playback();
+      own.started(pb?.trackUri);
+      if (wanted()) mute();
+      for (let i = 0; i < max; i++) {
+        if (!wanted()) return false;
+        const { now, moved } = await skipOne(pb);
+        if (moved && now?.trackUri === uri) {
+          uncleared.current = before;
+          leftovers.current = false;
+          return true;
+        }
+        if (!now?.trackUri) break; // Spotify stopped: nothing is left in the queue.
+        pb = now;
+      }
+      own.remove(uri);
+    } catch {
+      // Start it directly.
+    }
+    return false;
   };
 
   /**
    * Skips through Spotify's queue to this song, past everything in front of it. That is the only
-   * way to get songs out of the queue; each one passed may be heard for a moment. False when the
-   * song isn't there or didn't start: then start it directly.
+   * way to get songs out of the queue; each one passed may be heard for a moment. One skip at a
+   * time, looking what plays after each, so it never goes too far. False when the song isn't there
+   * or didn't start: then start it directly.
    */
   const skipIntoQueue = async (uri: string, mayQueue: boolean, wanted: () => boolean): Promise<boolean> => {
+    // Not by the user: the song has ended, and a wrong one plays.
+    muted.current = false;
+    if (!mayQueue && leftovers.current) mute();
     try {
       const seenBefore = peek.current;
       peek.current = null;
       let waiting =
-        seenBefore && Date.now() - seenBefore.at < PEEK_MS && seenBefore.waiting.includes(uri)
+        seenBefore &&
+        Date.now() - seenBefore.at < PEEK_MS &&
+        (seenBefore.waiting.includes(uri) || seenBefore.waiting.length >= QUEUE_LIST_MAX)
           ? seenBefore.waiting
           : await readQueue(QUEUE_READ_MS);
-      if (!waiting?.length || !wanted()) return false;
-      if (waiting[0] !== uri && !(queuedByApp.current.has(uri) && waiting.includes(uri))) {
+      if (!waiting.length || !wanted()) return false;
+      if (waiting[0] !== uri && !own.has(uri)) {
         // A long list without it: only a song queued now shows where the queued ones end.
         if (!mayQueue) return false;
-        await player.queue(uri, deviceRef.current);
-        queuedByApp.current.add(uri);
-        waiting = null;
-        for (let i = 0; i < 4 && !waiting?.includes(uri); i++) {
+        await sendToQueue(uri);
+        waiting = [];
+        for (let i = 0; i < 4 && !waiting.includes(uri); i++) {
           await sleep(i < 2 ? 300 : 600);
           waiting = await readQueue(QUEUE_READ_MS);
         }
       }
-      for (let round = 0; round < 2; round++) {
-        const songs = (waiting?.indexOf(uri) ?? -1) + 1;
-        if (songs === 0) return false;
-        for (let i = 0; i < songs; i++) {
-          if (!wanted()) return false;
-          // The song before ended by itself meanwhile: then one skip less is needed.
-          if (i > 0 && i === songs - 1 && (await player.playback())?.trackUri === uri) break;
-          await player.next(deviceRef.current);
-        }
-        for (let i = 0; i < 3; i++) {
-          await sleep(300);
-          const pb = await player.playback();
-          if (pb?.trackUri !== uri || !pb.isPlaying) continue;
-          queuedByApp.current.delete(uri);
-          oursAt.current = Date.now();
-          return true;
-        }
-        // Some skips got lost: look again.
-        waiting = await readQueue(QUEUE_READ_MS);
+      // More songs wait than Spotify lists.
+      if (waiting.length >= QUEUE_LIST_MAX && !waiting.includes(uri)) return false;
+      const known = Math.max(waiting.indexOf(uri), own.uris.indexOf(uri)) + 1;
+      if (known === 0) return false;
+      let pb = await player.playback();
+      // The song before ended by itself meanwhile, and Spotify went on to the right one.
+      own.started(pb?.trackUri);
+      if (pb?.trackUri === uri && pb.progressMs < 4000) {
+        oursAt.current = Date.now();
+        return true;
       }
+      // The song before ended, nothing known was in front of this one, and still another one plays:
+      // the command that got no answer never arrived.
+      if (!mayQueue && own.isUnsure(uri) && waiting[0] === uri) {
+        own.remove(uri);
+        return false;
+      }
+      // Songs queued in Spotify itself may wait there too, unseen without internet.
+      if (known > 1) mute();
+      const max = known + (own.isUnsure(uri) ? 0 : uncleared.current ? CLEAR_MAX : EXTRA_SKIPS);
+      for (let i = 0; i < max; i++) {
+        if (!wanted()) return false;
+        const { now, moved } = await skipOne(pb);
+        if (moved && now?.trackUri === uri) return true;
+        if (!muted.current) mute(); // A wrong one after all.
+        pb = now;
+      }
+      own.remove(uri); // It never came.
     } catch {
       // Start it directly.
     }
@@ -602,7 +828,7 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
   };
 
   /** Goes on to the next song of the live party. */
-  const advanceAndPlay = async (byUser = false) => {
+  const advanceAndPlay = async (byUser = false, clear = false) => {
     const s = live();
     if (!s) return;
     const cur = P.currentItem(s);
@@ -616,7 +842,7 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
       if (now?.id !== s.id || now.currentKey !== s.currentKey) return;
       next = P.nextItem(now);
     }
-    if (next) await startPlaying(next.key, { byUser });
+    if (next) await startPlaying(next.key, { byUser, clear });
   };
 
   // ---- Plan-ahead preview: listen through a plan without changing it ----
@@ -711,16 +937,90 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
     const item = itemsOf(planId).find((x) => x.key === key);
     if (!item) return;
     const pos = at > 0 ? Math.round(item.track.durationMs * at) : 0;
+    // Listening starts here, or the last start was interrupted: clear Spotify's queue first.
+    const clear = previewRef.current.planId !== planId || !previewRef.current.key || uncleared.current;
     setPreview(planId, key);
-    // Always start the intended song directly: Spotify's "next" would play whatever is first in its
-    // queue. Leftovers in the queue are replaced when they start (see previewFollow).
-    await sendPlay(item.track.uri, pos || undefined);
+    const pr = previewRef.current;
+    const wanted = () => previewRef.current === pr && !pausedAt.current;
+    const uri = item.track.uri;
+    pausedAt.current = 0;
+    retryPlay.current = null;
+    single.current = null;
+    await player.quietly(async () => {
+      const reached = clear
+        ? await clearInto(uri, wanted)
+        : own.uris.length > 0 && (await skipIntoQueue(uri, true, wanted));
+      if (!wanted()) return;
+      pr.startedAt = Date.now();
+      if (!reached) await sendPlay(uri, pos || undefined);
+      else if (pos) await player.moveTo(uri, pos, deviceRef.current);
+      else if (muted.current) await player.seek(0, deviceRef.current).catch(() => undefined);
+    });
+  };
+  /** The app itself moved within the song: a jump to the start says nothing then. */
+  const movedAt = useRef(0);
+  /** The same song started again in the middle: until when to find out why. */
+  const restart = useRef<{ uri: string; copies: number | null; known: boolean; until: number } | null>(null);
+  /**
+   * The same song started again in the middle. Was next pressed in Spotify, with a copy of the song
+   * first in its queue? Then its list has one copy less; the list may lag, so it is read for some
+   * seconds. Without a list, a copy known to be there counts: a song started over in Spotify itself
+   * looks just the same.
+   */
+  const skippedToCopy = async (pb: PlaybackState | null, prev: Seen, item: PartyItem): Promise<boolean> => {
+    const now = Date.now();
+    const uri = item.track.uri;
+    if (pb?.trackUri !== uri || now - movedAt.current < 5000 || now < ignoreEndUntil.current) {
+      restart.current = null;
+      return false;
+    }
+    if (jumpedToStart(pb, prev, now, item.track.durationMs)) {
+      const seenList = listSeen.current?.playing === uri ? listSeen.current.list : null;
+      const copies = seenList && copiesFirst(seenList, uri);
+      // (The current song ten times may just be how Spotify shows an empty queue.)
+      const known = seenList
+        ? !!copies && (copies < seenList.length || copies === 1 || own.uris[0] === uri)
+        : own.uris[0] === uri;
+      restart.current = known || copies ? { uri, copies, known, until: now + 10_000 } : null;
+    }
+    // Once per song, some seconds in: is a copy of it waiting?
+    if (
+      !restart.current &&
+      pb.isPlaying &&
+      pb.progressMs > 10_000 &&
+      listSeen.current?.playing !== uri &&
+      now - listLookAt.current > 10_000 &&
+      now - unreadableAt.current >= UNREADABLE_MS
+    ) {
+      listLookAt.current = now;
+      void listed();
+    }
+    const r = restart.current;
+    if (!r || r.uri !== uri || now > r.until) return false;
+    const list = await readQueue(QUEUE_READ_MS);
+    if (restart.current !== r) return false; // Another check was faster.
+    const readable = Date.now() - unreadableAt.current >= UNREADABLE_MS;
+    if (readable ? copiesFirst(list, uri) >= (r.copies ?? 1) : !r.known) return false;
+    restart.current = null;
+    listSeen.current = null;
+    own.started(uri, true);
+    return true;
   };
   /** Moves down the plan as Spotify plays: queues the next song, follows when Spotify gets there. */
-  const previewFollow = (pb: PlaybackState | null) => {
+  const previewFollow = async (pb: PlaybackState | null) => {
     const pr = previewRef.current;
     if (!pr.key || !pb) return;
     const now = Date.now();
+    const playing = itemsOf(pr.planId).find((x) => x.key === pr.key);
+    if (playing && now - pr.startedAt > 2500 && (await skippedToCopy(pb, previewLast.current, playing))) {
+      if (previewRef.current !== pr) return;
+      const items = itemsOf(pr.planId);
+      const next = items[items.findIndex((x) => x.key === pr.key) + 1];
+      // The same song twice in the plan: this is the second one.
+      if (!next || next.track.uri === playing.track.uri) return setPreviewKey(next?.key ?? null);
+      return void previewPlay(next.key, 0, pr.planId!).catch((e) => setError(describe(e)));
+    }
+    if (previewRef.current !== pr) return;
     const step = followPreview({
       items: itemsOf(pr.planId),
       key: pr.key,
@@ -732,7 +1032,11 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
       prefetchNext: dataRef.current.settings.prefetchNext,
     });
     if (step.kind === 'lost') return setPreviewKey(null);
-    if (step.kind === 'followQueued') return setPreviewKey(step.key);
+    if (step.kind === 'followQueued') {
+      own.started(pb.trackUri, true);
+      listSeen.current = null;
+      return setPreviewKey(step.key);
+    }
     previewLast.current = seen(pb, now);
     switch (step.kind) {
       case 'replace':
@@ -818,6 +1122,7 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     checkedAt.current = Date.now();
+    own.started(pb?.trackUri);
     playbackRef.current = pb;
     setPlayback(pb);
     noteEngaged(pb);
@@ -825,6 +1130,19 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
     if (pausedAt.current && pb?.isPlaying && Date.now() - pausedAt.current > 3000) pausedAt.current = 0;
     if (retryPlay.current) return retryStart(pb);
     if (previewRef.current.key) return previewFollow(pb);
+    const onSong = P.currentItem(live() ?? P.createParty('', null));
+    if (onSong && !partyStopped.current && (await skippedToCopy(pb, last.current, onSong))) {
+      const s = live();
+      if (s?.currentKey !== onSong.key || pausedAt.current) return;
+      const next = P.nextItem(s);
+      // The same song twice in the party: this is the second one.
+      if (next?.track.uri === onSong.track.uri && !P.isLastSong(s))
+        return startPlaying(next.key, { alreadyPlaying: true });
+      return player.quietly(async () => {
+        player.mute();
+        await advanceAndPlay();
+      });
+    }
     const state = live();
     if (!state) return;
     const now = Date.now();
@@ -874,11 +1192,18 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
         return;
       case 'follow':
         last.current = seen(pb, now);
-        queuedByApp.current.delete(P.nextItem(state)!.track.uri); // It left the queue.
+        // It left the queue (the check above can't tell when the same song played twice in a row).
+        if (P.nextItem(state)!.track.uri === cur.track.uri) {
+          own.started(cur.track.uri, true);
+          listSeen.current = null;
+        }
         await startPlaying(step.key, { alreadyPlaying: true });
         return;
       case 'advance':
-        await advanceAndPlay();
+        await player.quietly(async () => {
+          if (step.leftovers) player.mute(); // At once; the rest takes a moment.
+          await advanceAndPlay();
+        });
         return;
       case 'watch':
         if (step.stopInMs !== null) {
@@ -891,45 +1216,52 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
               if (s && P.isLastSong(s) && P.currentItem(s)?.key === key) void endParty();
             }, step.stopInMs),
           };
-        } else if (step.switchInMs != null) {
-          // The right next song isn't waiting in Spotify's queue: start it ourselves right at the
-          // end, before Spotify goes on to something else (a leftover song or its autoplay).
+        } else if (step.switchInMs != null && !leftovers.current && !own.uris.length) {
+          // Nothing of the party waits in Spotify's queue: start the next song ourselves right at
+          // the end, before Spotify goes on to something else (its autoplay).
           const key = cur.key;
           const uri = cur.track.uri;
-          // Leftovers wait in front of the next song: know their number before the song ends.
-          peek.current = null;
-          if (leftovers.current)
-            void readQueue().then((waiting) => {
-              if (waiting && live()?.currentKey === key) peek.current = { at: Date.now(), waiting };
-            });
-          endTimer.current = {
-            key,
-            id: setTimeout(
-              () => {
-                endTimer.current = null;
-                // Still the same song, and it was still playing at the last check (not paused).
-                if (live()?.currentKey !== key) return;
-                if (last.current.uri !== uri || !last.current.playing) return;
-                void advanceAndPlay().catch((e) => setError(describe(e)));
-              },
-              Math.max(0, step.switchInMs - (leftovers.current ? SKIP_EARLY_MS : 0)),
-            ),
-          };
-        } else if (step.checkInMs != null) {
-          // Spotify goes on to the queued song by itself: check right after the end, so a wrong
-          // song is replaced at once instead of at the next regular check.
-          const key = cur.key;
           endTimer.current = {
             key,
             id: setTimeout(() => {
               endTimer.current = null;
-              if (live()?.currentKey === key) void pollNowRef.current();
-            }, step.checkInMs),
+              // Still the same song, and it was still playing at the last check (not paused).
+              if (live()?.currentKey !== key) return;
+              if (last.current.uri !== uri || !last.current.playing) return;
+              void advanceAndPlay().catch((e) => setError(describe(e)));
+            }, step.switchInMs),
           };
+        } else if (step.switchInMs != null || step.checkInMs != null) {
+          // Spotify goes on to its queue by itself. The song is never cut short: only once it has
+          // ended, a wrong song that started is passed at once. Skipping before the end would
+          // pass just as many songs.
+          const key = cur.key;
+          const timer = { key, id: setTimeout(() => void lookAfterEnd(), cur.track.durationMs - pb!.progressMs) };
+          const lookAfterEnd = async () => {
+            for (let i = 0; i < END_LOOKS && endTimer.current === timer; i++) {
+              await pollNowRef.current();
+              if (live()?.currentKey !== key) return;
+              await sleep(END_LOOK_MS[player.mode]);
+            }
+            if (endTimer.current === timer) endTimer.current = null;
+          };
+          endTimer.current = timer;
         }
-        if (step.queue) {
-          queuePartySong(cur, step.queue);
-        }
+        const nextNow = P.nextItem(state);
+        const left = pb?.isPlaying && pb.trackUri === cur.track.uri ? cur.track.durationMs - pb.progressMs : Infinity;
+        const mark = `${cur.key}/${nextNow?.key}`;
+        if (left > CHECK_QUEUE_MS) checkedDuring.current = null;
+        if (
+          left <= CHECK_QUEUE_MS &&
+          nextNow &&
+          !P.isLastSong(state) &&
+          !partyStopped.current &&
+          dataRef.current.settings.prefetchNext &&
+          checkedDuring.current !== mark
+        ) {
+          checkedDuring.current = mark;
+          void checkQueue(cur.key).catch(() => undefined);
+        } else if (step.queue) queuePartySong(cur, step.queue);
         last.current = seen(pb, now);
     }
   };
@@ -1120,6 +1452,7 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
     jumpTo: async (positionMs) => {
       let done = false;
       await guarded(async () => {
+        movedAt.current = Date.now();
         await player.jump(positionMs, deviceRef.current);
         done = true;
       });
@@ -1263,7 +1596,16 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
     addSong: (track, group) => {
       remember('Song added', group ? `add:${group}` : null, '# songs added');
       change((s) => P.addManual(s, track));
-      if (P.isPlan(partyRef.current)) void run(partyRef.current.id, (s, ctx) => P.topUp(s, ctx));
+      const { id } = partyRef.current;
+      const copies = P.autoCopies(partyRef.current, track);
+      if (copies.length > 0) {
+        // Already coming up as an auto song: another song takes that spot.
+        const listening = copies.find((i) => i.key === shownPreviewKey())?.key;
+        const idx = P.allItems(partyRef.current).findIndex((i) => i.key === listening);
+        void run(id, (s, ctx) => P.replaceCopies(s, track, ctx, lookahead())).then(() => {
+          if (listening && partyRef.current.id === id && shownPreviewKey() === listening) return playInstead(idx);
+        });
+      } else if (P.isPlan(partyRef.current)) void run(id, (s, ctx) => P.topUp(s, ctx));
     },
     removeManual: (key) => {
       remember('Song removed');
@@ -1349,18 +1691,27 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
         const s = partyRef.current;
         goLive(s.id);
         const cur = P.currentItem(s);
-        if (!cur) return advanceAndPlay(true);
+        if (!cur) return advanceAndPlay(true, true);
         const pb = await freshPlayback();
         const wasStopped = partyStopped.current;
         partyStopped.current = false;
         // After the party ended at the end of a song, play goes on with the next song.
         if (wasStopped && pb?.trackUri === cur.track.uri && pb.progressMs > cur.track.durationMs - 5000)
-          return advanceAndPlay(true);
-        if (pb && pb.trackUri === cur.track.uri) return pb.isPlaying ? undefined : resumePlayer();
+          return advanceAndPlay(true, true);
+        if (pb && pb.trackUri === cur.track.uri) {
+          if (pb.isPlaying) return;
+          // Goes on in the middle of the song: songs waiting in the queue are passed after it.
+          uncleared.current = true;
+          return resumePlayer();
+        }
         last.current = { uri: cur.track.uri, progress: 0, at: Date.now(), playing: true };
-        ignoreEndUntil.current = Date.now() + 5000;
+        ignoreEndUntil.current = Infinity; // Until the queue is cleared.
         pausedAt.current = 0;
-        return sendPlayClean(cur.track.uri, true, () => live()?.currentKey === cur.key);
+        try {
+          await sendPlayClean(cur.track.uri, true, () => live()?.currentKey === cur.key, true);
+        } finally {
+          ignoreEndUntil.current = Date.now() + 3000;
+        }
       }),
     pause: () => guarded(pausePlayer),
     restart: () =>
@@ -1391,8 +1742,9 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
     clearEnded: () => setEnded(false),
     playNow: (key) =>
       guarded(async () => {
+        const playing = liveIdRef.current === partyRef.current.id && !previewRef.current.key && engagedRef.current;
         goLive(partyRef.current.id);
-        return startPlaying(key, { byUser: true });
+        return startPlaying(key, { byUser: true, clear: !playing });
       }),
     saveToSpotify: async (name, isPublic = false) => {
       const s = partyRef.current;

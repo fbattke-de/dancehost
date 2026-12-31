@@ -124,6 +124,21 @@ test('a next song changed after it was queued is not played', async () => {
   );
 });
 
+test('adding the next song by hand, when it already waits in the queue, plays it once', async () => {
+  const app = await startApp();
+  await app.create('Party');
+  const [first, second] = app.upcoming();
+  await app.do(app.party.play);
+  await wait(15 * S);
+  assert.equal(app.spotify.queued.length, 1);
+  await app.do(() => app.party.addSong(app.party.party.auto[0].track));
+  assert.equal(app.party.party.manual[1].track.id, second);
+  const third = app.upcoming()[1];
+  assert.notEqual(third, second);
+  await wait(2 * SONG);
+  assert.deepEqual(app.spotify.started, [first, second, third]);
+});
+
 test('end party: stops after the chosen number of songs, and play goes on afterwards', async () => {
   const app = await startApp();
   await app.create('Party');
@@ -369,6 +384,24 @@ test('a next song that changed after it was queued leaves nothing behind', async
   assert.ok(heardOf(app, second) <= 300);
   assert.deepEqual(app.spotify.queued, []);
   assert.ok(heardOf(app, first) >= SONG - 1000);
+});
+
+test('after a restart of the app without internet, a song it left in the queue is still passed', async () => {
+  const app = await startApp();
+  const offline = (a: typeof app) => (a.spotify.fail.upcoming = Infinity);
+  offline(app);
+  await app.create('Party');
+  await app.do(app.party.play);
+  await wait(15 * S);
+  await app.do(() => app.party.addSong(song('m', 1)));
+  await wait(S);
+  const [, after] = app.upcoming();
+  await app.close();
+  const again = await startApp({ keepDevice: true, spotify: app.spotify });
+  await wait(2 * SONG);
+  assert.equal(again.current(), after);
+  assert.equal(again.spotify.now, after);
+  assert.ok(again.spotify.queued.length <= 1);
 });
 
 test('two quick taps on next skip one song', async () => {

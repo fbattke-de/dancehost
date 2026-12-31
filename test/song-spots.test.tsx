@@ -210,3 +210,28 @@ test('choosing the spot for a manual song', async () => {
   await go(runUndo);
   assert.equal(party.party.manual[0].track.id, 's99');
 });
+
+test('adding a song by hand replaces its auto copy, and one undo takes back both', async () => {
+  await start();
+  await newParty();
+  const before = party.party.auto.map((i) => i.track.id);
+  const added = [party.party.auto[2].track, party.party.auto[5].track];
+  await go(() => added.forEach((t) => party.addSong(t, 'g')));
+  assert.deepEqual(
+    party.party.manual.map((i) => i.track.id),
+    added.map((t) => t.id),
+  );
+  const now = party.party.auto.map((i) => i.track.id);
+  assert.equal(now.length, before.length);
+  assert.deepEqual(
+    now.flatMap((id, i) => (id === before[i] ? [] : [i])),
+    [2, 5],
+  );
+  assert.ok(!now.some((id) => added.some((t) => t.id === id)));
+  await go(runUndo);
+  assert.equal(party.party.manual.length, 0);
+  assert.deepEqual(
+    party.party.auto.map((i) => i.track.id),
+    before,
+  );
+});

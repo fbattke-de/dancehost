@@ -28,7 +28,7 @@ const RECONNECT_MS = 8_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The Spotify app didn't answer in time: the direct link hangs. */
-class DirectTimeout extends Error {}
+export class DirectTimeout extends Error {}
 
 /**
  * A direct call that never answers would block the app for good (no position, no next song,
@@ -254,6 +254,11 @@ export class Player {
     return positionMs === undefined || this.seekWhenLoaded(uri, positionMs, deviceId, start);
   }
 
+  /** The song just started by a skip: go on at this position. */
+  moveTo(uri: string, positionMs: number, deviceId: string | null): Promise<boolean> {
+    return this.seekWhenLoaded(uri, positionMs, deviceId, ++this.starts);
+  }
+
   /**
    * Starting a song somewhere in the middle: Spotify ignores a seek sent before the new song has
    * loaded, so wait until it reports the song, then seek if it isn't there yet. True once it is there.
@@ -332,7 +337,43 @@ export class Player {
     );
   }
 
+  /** The latest call of quietly; only that one brings the sound back. */
+  private quiet = 0;
+
+  /**
+   * Turns the phone's sound off for a moment, inside `quietly`. Only when the app controls Spotify on
+   * this phone directly, and only on Android: iOS and browsers don't let an app do that. False when
+   * the sound stays on. The phone brings it back by itself if this app doesn't.
+   */
+  mute(): boolean {
+    if (this.mode !== 'direct') return false;
+    try {
+      return AppRemote?.mute?.() === true;
+    } catch {
+      return false;
+    }
+  }
+
+  unmute() {
+    try {
+      AppRemote?.unmute?.();
+    } catch {
+      // It comes back by itself.
+    }
+  }
+
+  /** Runs something that may mute, and brings the sound back whatever happens. */
+  async quietly<T>(fn: () => Promise<T>): Promise<T> {
+    const me = ++this.quiet;
+    try {
+      return await fn();
+    } finally {
+      if (me === this.quiet) this.unmute();
+    }
+  }
+
   disconnect() {
+    this.unmute();
     this.appState?.remove();
     this.appState = null;
     AppRemote?.disconnect();

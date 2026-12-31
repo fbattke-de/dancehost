@@ -232,7 +232,15 @@ test('everything the user made is in the export, and comes back on a new phone',
   const set = manualBpmAt('dated')!;
   const file = JSON.stringify({ ...data.exportBackup(), tempos: { dated2: (await exportAllBpm()).dated } });
   // Each stored value is in the file, or is known to stay out of it.
-  const notExported = [KEYS.token, KEYS.activeParty, KEYS.liveParty, KEYS.dupSummary, KEYS.playlistCache, KEYS.parties];
+  const notExported = [
+    KEYS.token,
+    KEYS.activeParty,
+    KEYS.liveParty,
+    KEYS.dupSummary,
+    KEYS.playlistCache,
+    KEYS.parties,
+    KEYS.ownQueue,
+  ];
   const exported: string[] = [
     KEYS.clientId,
     KEYS.tagCatalog,

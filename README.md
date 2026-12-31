@@ -173,8 +173,8 @@ private repo, Mac minutes count 10 times against the free Actions minutes.
   the phone's status bar and gesture bar.
 - The app controls Spotify through Spotify Connect: open Spotify on the phone or speaker that plays the music,
   then pick it under "Device" in the player bar.
-- The app feeds Spotify one song at a time (queuing the next one early in the current song) and skips songs that
-  others put into Spotify's queue. On Android it controls the
+- The app feeds Spotify one song at a time (queuing the next one early in the current song). Shortly before each
+  song ends, it checks Spotify's queue and skips songs that don't belong there, also without internet. On Android it controls the
   Spotify app on the phone directly when it can, and keeps running in the background with a notification while
   a party plays. On the web version, keep the app open in the foreground (it keeps the screen on); if the phone
   locks, Spotify plays at most one more song.

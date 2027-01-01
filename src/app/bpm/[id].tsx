@@ -8,6 +8,7 @@ import { Sheet } from '../../components/Sheet';
 import { TagChips, TagLine } from '../../components/SongTags';
 import { UndoBar } from '../../components/UndoBar';
 import { Banner, Button, colors, Loading, styles } from '../../components/ui';
+import { timeline } from '../../engine/overview';
 import type { Track } from '../../engine/types';
 import {
   bpmOf,
@@ -156,12 +157,28 @@ const ORDERS: Record<Show, readonly Order[]> = {
  * Everything is stored on the device.
  */
 export default function BpmScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const party = useParty();
+  return id === OPEN_PLAN && !party.loaded ? <Loading /> : <PlaylistSongs />;
+}
+
+/**
+ * In place of a playlist's id: the songs of the open plan or party. Tap through starts by itself with
+ * those whose tempo is missing or not confirmed (from the overview's check).
+ */
+const OPEN_PLAN = 'plan';
+
+function PlaylistSongs() {
   const { id, added: fromAdded } = useLocalSearchParams<{ id: string; added?: string }>();
   // Opened from the end of Find new songs: only the songs added there, tap through starts by itself.
   const result = useJustAdded(id);
-  const [justAdded] = useState(fromAdded ? result : null);
   const data = useData();
   const party = useParty();
+  const ofPlan = id === OPEN_PLAN;
+  const [planSongs] = useState(() =>
+    ofPlan ? [...new Map(timeline(party.party).map(({ item }) => [item.track.id, item.track])).values()] : null,
+  );
+  const [justAdded] = useState(fromAdded ? result : null);
   const [pool, setPool] = useState<Track[] | null>(null);
   const [progress, setProgress] = useState<{
     done: number;
@@ -204,7 +221,7 @@ export default function BpmScreen() {
     let cancelled = false;
     (async () => {
       try {
-        const songs = await data.getPool(id!);
+        const songs = planSongs ?? (await data.getPool(id!));
         if (cancelled) return;
         // Spotify may not list songs yet that were added a moment ago.
         const have = new Set(songs.map((t) => t.id));
@@ -295,7 +312,7 @@ export default function BpmScreen() {
     void party.pause();
     if (!thenBack) return;
     if (router.canGoBack()) router.back();
-    else router.replace('/new-songs/added');
+    else router.replace(ofPlan ? '/overview' : '/new-songs/added');
   };
   const goTo = (ids: string[], idx: number, thenBack = run?.thenBack) => {
     const t = pool?.find((x) => x.id === ids[idx]);
@@ -311,11 +328,12 @@ export default function BpmScreen() {
       0,
     );
   };
-  const autoRun = useRef(!!justAdded);
+  const runFirst = planSongs ?? justAdded;
+  const autoRun = useRef(!!runFirst);
   useEffect(() => {
     if (!autoRun.current || !pool || !lookedUp) return;
     autoRun.current = false;
-    const ids = justAdded!.filter((t) => !isManualBpm(t.id)).map((t) => t.id);
+    const ids = runFirst!.filter((t) => !isManualBpm(t.id)).map((t) => t.id);
     if (ids.length) goTo(ids, 0, true);
     // Once, as soon as the songs and the stored tempos are there.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -345,7 +363,7 @@ export default function BpmScreen() {
   if (!pool && !error) return <Loading />;
   return (
     <View style={styles.screen}>
-      <Stack.Screen options={{ title: data.playlistName(id!) }} />
+      <Stack.Screen options={{ title: ofPlan ? party.party.name : data.playlistName(id!) }} />
       <FlatList
         style={{ flex: 1 }} // The panel below gets its height first.
         data={list}
@@ -462,12 +480,12 @@ export default function BpmScreen() {
           !progress ? (
             <Text style={styles.muted}>
               {show === 'unconfirmed'
-                ? 'No online tempos left to confirm in this playlist.'
+                ? `No online tempos left to confirm in this ${ofPlan ? 'list' : 'playlist'}.`
                 : show === 'untagged'
-                  ? 'Every song in this playlist has tags.'
+                  ? `Every song in this ${ofPlan ? 'list' : 'playlist'} has tags.`
                   : show === 'missing'
-                    ? 'Every song in this playlist has a tempo.'
-                    : 'This playlist has no songs.'}
+                    ? `Every song in this ${ofPlan ? 'list' : 'playlist'} has a tempo.`
+                    : 'No songs here.'}
             </Text>
           ) : undefined
         }

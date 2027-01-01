@@ -41,6 +41,7 @@ function Gate() {
                 name="party"
                 options={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}
               />
+              <Stack.Screen name="overview" options={{ headerShown: false }} />
               <Stack.Screen name="search" options={{ title: 'Add to manual list' }} />
               <Stack.Screen name="choose-song" options={{ title: 'Choose a song' }} />
               <Stack.Screen name="choose-spot" options={{ title: 'Choose the spot' }} />

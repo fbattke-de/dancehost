@@ -1,5 +1,6 @@
 // Runs the app tests (test/*.test.tsx): the party and player code against a simulated Spotify.
 // The native modules are replaced by test/stubs.ts, so this needs no phone and no internet.
+// With arguments, only the files whose names contain one of them: node test/run.mjs library queue
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
@@ -17,7 +18,9 @@ const native =
 const out = mkdtempSync(path.join(root, 'node_modules', '.party-tests-'));
 let status = 1;
 try {
-  const tests = readdirSync(here).filter((f) => /\.test\.tsx?$/.test(f));
+  const tests = readdirSync(here).filter(
+    (f) => /\.test\.tsx?$/.test(f) && (process.argv.length < 3 || process.argv.slice(2).some((a) => f.includes(a))),
+  );
   await build({
     entryPoints: tests.map((f) => path.join(here, f)),
     outdir: out,

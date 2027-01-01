@@ -20,6 +20,8 @@ export const colors = {
   currentRow: '#2A1E1C',
   spreadRow: '#231A1E',
   previewRow: '#221E33',
+  /** Songs marked by "Show in list" of the overview. */
+  markedRow: '#332A17',
   /** Outline of the "set up first" card on the home screen. */
   setupBorder: '#4A3A34',
   /** The light undo bar at the bottom. */

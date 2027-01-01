@@ -35,6 +35,8 @@ export interface GeneratorContext {
    * (3: never twice within 3 songs in a row). 0 or 1: off.
    */
   artistSpacing?: number;
+  /** Song keys of the parties and plans with these ids, for parties that avoid their songs. */
+  avoidedKeys?: (ids: string[]) => Set<string>;
 }
 
 export function hasBpmRange(e: RulesetEntry): boolean {
@@ -120,6 +122,8 @@ export interface Pick {
   playlistId?: string;
   /** The mix entry that picked it. */
   entryIndex?: number;
+  /** A song to avoid: nothing else was left. */
+  avoided?: true;
 }
 
 /** The repeating list of ruleset ids for a mix or structure (empty for a blend: see blendSlot). */
@@ -286,29 +290,41 @@ export function mixSongs(
   );
 }
 
-/** How many different songs of a source's mixes, with their filters, were added in the last `days` days. */
-export function countRecent(ctx: GeneratorContext, source: GeneratorSource | null, days: number): number {
+/** How many different songs of a source's mixes, with their filters, pass a test. */
+function countSongs(ctx: GeneratorContext, source: GeneratorSource | null, test: (t: Track) => boolean): number {
   const seen = new Set<string>();
   let n = 0;
   for (const rid of rulesetIdsOf(source, ctx.structures, ctx.blends))
     for (const { track } of mixSongs(ctx, rid)) {
-      if (!addedWithin(track, days) || isUsed(track, seen)) continue;
+      if (!test(track) || isUsed(track, seen)) continue;
       addKeys(track, seen);
       n++;
     }
   return n;
 }
 
+/** How many different songs of a source's mixes, with their filters, were added in the last `days` days. */
+export function countRecent(ctx: GeneratorContext, source: GeneratorSource | null, days: number): number {
+  return countSongs(ctx, source, (t) => addedWithin(t, days));
+}
+
+/** How many different songs of a source's mixes, with their filters, are none of these. */
+export function countOthers(ctx: GeneratorContext, source: GeneratorSource | null, avoided: Set<string>): number {
+  return countSongs(ctx, source, (t) => !isUsed(t, avoided));
+}
+
 /**
  * Picks one song for a slot using a ruleset. Order of preference:
  * 1. an unused song from the ruleset's playlists, weighted by percentage
  *    (playlists that are used up drop out and the others share their weight),
- * 2. an unused song from the backup playlist,
+ * 2. an unused song from the backup playlist (rather one that isn't to be avoided),
  * 3. any song from the backup playlist (or, without a backup, from the ruleset), repeating.
  * avoidArtists: artists of the songs right around the slot (artist spacing). Songs by them are left
  * out at each step, unless that step has nothing else: spacing gives way before the mix does.
  * recent: this share of the picks are recently added songs, while the mix has any. The playlist is
  * still chosen by the mix's percentages; if it has no new song left, one of the others gives it.
+ * avoid: songs of other parties. The mix gives them only once it has no other unused song, even by an
+ * artist who is close, but still before the backup.
  */
 export function pickTrack(
   ctx: GeneratorContext,
@@ -316,19 +332,28 @@ export function pickTrack(
   used: Set<string>,
   avoidArtists?: Set<string>,
   recent?: RecentPreference | null,
+  avoid?: Set<string>,
 ): Pick | null {
   const ruleset = rulesetId ? ctx.rulesets[rulesetId] : undefined;
-  const ruleEntries = (spaced: boolean) =>
+  const avoided = (t: Track) => !!avoid && isUsed(t, avoid);
+  const mark = (t: Track): { avoided?: true } => (avoided(t) ? { avoided: true } : {});
+  const ruleEntries = (spaced: boolean, others: boolean) =>
     (ruleset?.entries ?? [])
       .map((e, entryIndex) => ({
         weight: e.percent,
         playlistId: e.playlistId,
         entryIndex,
-        candidates: entryTracks(ctx, e).filter((t) => !isUsed(t, used) && !(spaced && nearbyArtist(t, avoidArtists))),
+        candidates: entryTracks(ctx, e).filter(
+          (t) => !isUsed(t, used) && !(spaced && nearbyArtist(t, avoidArtists)) && !(others && avoided(t)),
+        ),
       }))
       .filter((e) => e.candidates.length > 0 && e.weight > 0);
-  let entries = ruleEntries(true);
-  if (entries.length === 0) entries = ruleEntries(false);
+  let entries = ruleEntries(true, true);
+  if (entries.length === 0) entries = ruleEntries(false, true);
+  if (entries.length === 0 && avoid?.size) {
+    entries = ruleEntries(true, false);
+    if (entries.length === 0) entries = ruleEntries(false, false);
+  }
   if (entries.length > 0) {
     let entry = weightedPick(entries, ctx.rng);
     if (recent && ctx.rng() * 100 < recent.percent) {
@@ -340,20 +365,21 @@ export function pickTrack(
         entry =
           added.find((e) => e.playlistId === playlistId && e.entryIndex === entryIndex) ?? weightedPick(added, ctx.rng);
     }
-    return {
-      track: randomOf(entry.candidates, ctx.rng),
-      source: 'rules',
-      playlistId: entry.playlistId,
-      entryIndex: entry.entryIndex,
-    };
+    const track = randomOf(entry.candidates, ctx.rng);
+    return { track, source: 'rules', playlistId: entry.playlistId, entryIndex: entry.entryIndex, ...mark(track) };
   }
 
   const backup = ctx.backupPlaylistId ? (ctx.pools[ctx.backupPlaylistId] ?? []) : [];
-  const unusedBackup = backup.filter((t) => !isUsed(t, used));
+  const allUnused = backup.filter((t) => !isUsed(t, used));
+  const others = allUnused.filter((t) => !avoided(t));
+  const unusedBackup = others.length > 0 ? others : allUnused;
   const spacedBackup = unusedBackup.filter((t) => !nearbyArtist(t, avoidArtists));
   const freshBackup = spacedBackup.length > 0 ? spacedBackup : unusedBackup;
   const backupId = ctx.backupPlaylistId ?? undefined;
-  if (freshBackup.length > 0) return { track: randomOf(freshBackup, ctx.rng), source: 'backup', playlistId: backupId };
+  if (freshBackup.length > 0) {
+    const track = randomOf(freshBackup, ctx.rng);
+    return { track, source: 'backup', playlistId: backupId, ...mark(track) };
+  }
 
   if (backup.length > 0) return { track: randomOf(backup, ctx.rng), source: 'repeat', playlistId: backupId };
   const all = (ruleset?.entries ?? []).flatMap((e, entryIndex) =>

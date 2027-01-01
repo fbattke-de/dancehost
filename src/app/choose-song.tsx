@@ -28,7 +28,7 @@ function songsOnce(list: Choice[]): Choice[] {
 
 /** The user picks the song for one auto slot, from the mix that slot uses. */
 function ChooseSongScreen() {
-  const { key } = useLocalSearchParams<{ key: string }>();
+  const { key, tag: startTag } = useLocalSearchParams<{ key: string; tag?: string }>();
   const data = useData();
   const party = useParty();
   const s = party.party;
@@ -37,6 +37,7 @@ function ChooseSongScreen() {
   const [whole, setWhole] = useState(false);
   const [playlistId, setPlaylistId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [tag, setTag] = useState<string | null>(startTag || null);
 
   const item = s.auto.find((i) => i.key === key && !P.isSpread(i));
   const mixId = item?.rulesetId;
@@ -85,7 +86,12 @@ function ChooseSongScreen() {
   const playlists = [...new Set(mix?.entries.map((e) => e.playlistId))];
   const filtered = !!mix?.entries.some(hasFilter);
   const q = query.trim().toLowerCase();
-  const shown = (whole ? lists?.whole : lists?.fits)?.filter(
+  const songs = whole ? lists?.whole : lists?.fits;
+  // The tags these songs have, in the order of the tag list, and the one chosen.
+  const onSongs = new Set(songs?.flatMap((c) => data.tagsOf(c.track)));
+  if (tag) onSongs.add(tag);
+  const tags = [...data.tagCatalog.filter((t) => onSongs.delete(t)), ...onSongs];
+  const shown = (tag ? songs?.filter((c) => data.tagsOf(c.track).includes(tag)) : songs)?.filter(
     ({ track: t }) => !q || t.name.toLowerCase().includes(q) || t.artists.some((a) => a.toLowerCase().includes(q)),
   );
   const count = (n?: number) => (n === undefined ? '' : ` · ${n}`);
@@ -131,6 +137,20 @@ function ChooseSongScreen() {
                 ))}
               </View>
             ) : null}
+            {tags.length > 0 ? (
+              <View style={styles.wrap}>
+                <Chip label="All tags" selected={!tag} color={colors.auto} onPress={() => setTag(null)} />
+                {tags.map((t) => (
+                  <Chip
+                    key={t}
+                    label={t}
+                    selected={tag === t}
+                    color={colors.auto}
+                    onPress={() => setTag(tag === t ? null : t)}
+                  />
+                ))}
+              </View>
+            ) : null}
             {warnings.map((w) => (
               <Text key={w} style={{ color: colors.warn, fontSize: 13 }}>
                 {w}
@@ -141,7 +161,13 @@ function ChooseSongScreen() {
             ) : !shown ? (
               <ActivityIndicator color={colors.accent} />
             ) : shown.length === 0 ? (
-              <Text style={styles.muted}>{q ? `Nothing matches “${query.trim()}”.` : 'No songs here.'}</Text>
+              <Text style={styles.muted}>
+                {q
+                  ? `Nothing matches “${query.trim()}”.`
+                  : tag
+                    ? `No songs with the tag “${tag}” here.`
+                    : 'No songs here.'}
+              </Text>
             ) : null}
           </View>
         }

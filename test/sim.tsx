@@ -261,6 +261,8 @@ export async function startApp(opts: { keepDevice?: boolean; spotify?: FakeSpoti
     playlistName: (x: string) => x,
     tagsOf: () => [],
     clearPools: () => pools.clear(),
+    checkForParty: async () => pools.clear(),
+    setPartyPlays: () => undefined,
     getPool: async (x: string) => {
       const have = pools.get(x);
       if (have) return have;

@@ -11,6 +11,29 @@ export function formatLong(ms: number): string {
   return `${h}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
+/** A day for lists of parties: "Today" or "Dec 18", in the phone's language. */
+export function formatDay(ms?: number): string {
+  if (!ms) return '';
+  const d = new Date(ms);
+  if (d.toDateString() === new Date().toDateString()) return 'Today';
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
+/** A time in the past for the middle of a sentence: "today at 18:40", "yesterday at 9:05", "on 29 Dec at 18:40". */
+export function formatWhen(ms: number, now = Date.now()): string {
+  const d = new Date(ms);
+  const time = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const daysAgo = (n: number) => {
+    const day = new Date(now);
+    day.setDate(day.getDate() - n);
+    return day.toDateString() === d.toDateString();
+  };
+  if (daysAgo(0)) return `today at ${time}`;
+  if (daysAgo(1)) return `yesterday at ${time}`;
+  const year = d.getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric';
+  return `on ${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year })} at ${time}`;
+}
+
 export const DEFAULT_NAME_TEMPLATE = '{name} · {date}';
 
 /** Fills a playlist name template: {date} becomes the given date, {name} the party name. */

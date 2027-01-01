@@ -126,11 +126,11 @@ test('without internet, songs saved in an earlier session are used', async () =>
   asked = 0;
   assert.deepEqual(await data.getPool('p'), songs);
   await data.getPool('p');
-  assert.equal(asked, 1, 'does not ask again right away');
+  assert.equal(asked, 0, 'the list of playlists just failed: does not ask for the songs as well');
   data.clearPools();
   online = true;
   await data.getPool('p');
-  assert.equal(asked, 2, 'asks again when told to');
+  assert.equal(asked, 1, 'asks again when told to');
   await assert.doesNotReject(data.getPool('p'));
 });
 
@@ -145,11 +145,12 @@ test('a playlist never read gives an error without internet, a damaged file too'
 test('songs of a playlist Spotify refuses are not kept', async () => {
   await start();
   await go(() => data.getPool('p'));
-  assert.equal(device.files.size, 1);
+  const saved = () => [...device.files.keys()].filter((f) => !f.includes('_index'));
+  assert.equal(saved().length, 1);
   refuse = true;
   data.clearPools();
   await go(() => assert.rejects(data.getPool('p')));
-  assert.equal(device.files.size, 0);
+  assert.equal(saved().length, 0);
 });
 
 test('✕ without internet, after the app was closed, still gives a new song', async () => {

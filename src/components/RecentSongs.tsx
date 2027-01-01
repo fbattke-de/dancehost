@@ -1,11 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Switch, Text, View } from 'react-native';
-import { countRecent, type GeneratorContext } from '../engine/generator';
+import { countRecent } from '../engine/generator';
 import type { GeneratorSource, RecentPreference } from '../engine/types';
-import { buildContext } from '../state/context';
-import { useData } from '../state/data';
 import { Slider } from './Slider';
 import { Chip, colors, styles } from './ui';
+import { useSourceContext } from './useSourceContext';
 
 const DAYS = [7, 15, 30];
 export const RECENT_DEFAULT: RecentPreference = { days: 15, percent: 30 };
@@ -20,29 +19,17 @@ export function RecentSongs({
   value: RecentPreference | null;
   onChange: (v: RecentPreference | null) => void;
 }) {
-  const data = useData();
   /** What was chosen before switching it off. */
   const [last, setLast] = useState(value ?? RECENT_DEFAULT);
-  const [found, setFound] = useState<{ of: string; ctx: GeneratorContext } | null>(null);
   const on = !!value;
-  const id = source ? `${source.kind}:${source.id}` : '';
-  useEffect(() => {
-    if (!on || !source) return;
-    let gone = false;
-    const nothing = () => undefined;
-    void buildContext(data, source, nothing, nothing).then((r) => !gone && setFound({ of: id, ctx: r.ctx }), nothing);
-    return () => {
-      gone = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [on, id]);
+  const ctx = useSourceContext(source, on);
 
   const v = value ?? last;
   const set = (patch: Partial<RecentPreference>) => {
     setLast({ ...v, ...patch });
     onChange({ ...v, ...patch });
   };
-  const n = on && source && found?.of === id ? countRecent(found.ctx, source, v.days) : null;
+  const n = ctx ? countRecent(ctx, source, v.days) : null;
   const word = source?.kind === 'ruleset' ? 'mix' : source?.kind;
   return (
     <View style={{ backgroundColor: colors.subtle, borderRadius: 14, padding: 14, gap: 8, marginTop: 14 }}>

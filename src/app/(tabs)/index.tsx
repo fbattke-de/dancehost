@@ -5,6 +5,8 @@ import { FormScroll } from '../../components/Keyboard';
 import { RenameSheet } from '../../components/RenameSheet';
 import { Sheet, SheetAction } from '../../components/Sheet';
 import { Button, colors, confirm, Field, Loading, styles } from '../../components/ui';
+import { AvoidSongs } from '../../components/AvoidSongs';
+import { SameSetupSheet } from '../../components/SameSetupSheet';
 import { RecentSongs } from '../../components/RecentSongs';
 import { UndoBar } from '../../components/UndoBar';
 import { SourceChips, sourceGroups } from '../../components/SourcePicker';
@@ -14,15 +16,7 @@ import type { GeneratorSource, PartyState, RecentPreference } from '../../engine
 import { useData } from '../../state/data';
 import { useParty } from '../../state/party';
 import { PlanTimeInput } from '../../components/PlanTime';
-import { formatLong } from '../../lib/format';
-
-function formatDate(ms?: number): string {
-  if (!ms) return '';
-  const d = new Date(ms);
-  const today = new Date();
-  if (d.toDateString() === today.toDateString()) return 'Today';
-  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-}
+import { formatDay, formatLong } from '../../lib/format';
 
 type Tab = 'parties' | 'plans';
 
@@ -40,8 +34,11 @@ export default function PartiesScreen() {
   const [name, setName] = useState('');
   const [source, setSource] = useState<GeneratorSource | null>(null);
   const [recent, setRecent] = useState<RecentPreference | null>(null);
+  const [avoid, setAvoid] = useState<string[] | null>(null);
   const [planMs, setPlanMs] = useState(90 * 60_000);
   const [menu, setMenu] = useState<PartyState | null>(null);
+  /** The party or plan whose setup a new one gets. */
+  const [copying, setCopying] = useState<PartyState | null>(null);
   const [renaming, setRenaming] = useState<PartyState | null>(null);
 
   if (!party.loaded || !data.loaded) return <Loading />;
@@ -93,6 +90,7 @@ export default function PartiesScreen() {
     const fallback = options.find((o) => o.kind === 'structure') ?? options.find((o) => o.kind === 'ruleset');
     setSource(options.find((o) => last && o.kind === last.kind && o.id === last.id) ?? fallback ?? null);
     setRecent(null);
+    setAvoid(null);
     setNewOpen(true);
   };
 
@@ -131,7 +129,7 @@ export default function PartiesScreen() {
         {p.id === current?.id ? (
           <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '700' }}>▲ At the top</Text>
         ) : null}
-        <Text style={styles.muted}>{formatDate(p.updatedAt ?? p.createdAt)}</Text>
+        <Text style={styles.muted}>{formatDay(p.updatedAt ?? p.createdAt)}</Text>
       </View>
       <Text style={styles.muted}>
         {meta(p)}
@@ -167,7 +165,7 @@ export default function PartiesScreen() {
               <Text numberOfLines={1} style={[styles.text, { flex: 1, fontWeight: '700', fontSize: 16 }]}>
                 {current.name}
               </Text>
-              <Text style={styles.muted}>{formatDate(current.updatedAt)}</Text>
+              <Text style={styles.muted}>{formatDay(current.updatedAt)}</Text>
             </View>
             <Text style={styles.muted}>
               {meta(current)}
@@ -283,8 +281,11 @@ export default function PartiesScreen() {
                 <SheetAction
                   icon="⟳"
                   label="New plan, same setup"
-                  detail="Same structure, backup and play time, new songs"
-                  onPress={() => startNew(party.reuseSetup(menu.id))}
+                  detail="Same structure, backup and play time, new songs. You choose whose songs to avoid."
+                  onPress={() => {
+                    setMenu(null);
+                    setCopying(menu);
+                  }}
                 />
                 <SheetAction
                   icon="⧉"
@@ -298,8 +299,11 @@ export default function PartiesScreen() {
                 <SheetAction
                   icon="⟳"
                   label="New party, same setup"
-                  detail="Same structure and backup, new songs"
-                  onPress={() => startNew(party.reuseSetup(menu.id))}
+                  detail="Same structure and backup, new songs. You choose whose songs to avoid."
+                  onPress={() => {
+                    setMenu(null);
+                    setCopying(menu);
+                  }}
                 />
                 <SheetAction
                   icon="⧉"
@@ -334,6 +338,18 @@ export default function PartiesScreen() {
         onClose={() => setRenaming(null)}
       />
 
+      {copying ? (
+        <SameSetupSheet
+          key={copying.id}
+          from={copying}
+          onClose={() => setCopying(null)}
+          onCreate={(n, avoidIds) => {
+            setCopying(null);
+            startNew(party.reuseSetup(copying.id, n, avoidIds));
+          }}
+        />
+      ) : null}
+
       {/* New party or plan: which one comes from the list shown */}
       <Sheet visible={newOpen} onClose={() => setNewOpen(false)}>
         <>
@@ -358,6 +374,7 @@ export default function PartiesScreen() {
           <Text style={[styles.sectionTitle, { marginTop: 14 }]}>Auto songs from</Text>
           <SourceChips data={data} value={source} onChange={setSource} />
           {source ? <RecentSongs source={source} value={recent} onChange={setRecent} /> : null}
+          {source ? <AvoidSongs source={source} value={avoid} onChange={setAvoid} /> : null}
           <SheetAction
             icon="⛑"
             color={colors.backup}
@@ -379,7 +396,13 @@ export default function PartiesScreen() {
             onPress={async () => {
               setNewOpen(false);
               // Open the party right away; it shows a progress card while the songs are picked.
-              const filling = party.createParty(name.trim(), source, plans ? planMs : null, source ? recent : null);
+              const filling = party.createParty(
+                name.trim(),
+                source,
+                plans ? planMs : null,
+                source ? recent : null,
+                source && avoid?.length ? avoid : null,
+              );
               router.push('/party');
               await filling;
             }}

@@ -1,18 +1,18 @@
 import { noDevice } from '../lib/errors';
 import { openSpotifyApp } from '../lib/wakeSpotify';
-import { router, Stack } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { RenameSheet } from '../components/RenameSheet';
 import { Sheet, SheetAction } from '../components/Sheet';
-import { TagChips } from '../components/SongTags';
 import { Badge, Banner, Button, colors, confirm, IconButton, Loading, styles } from '../components/ui';
 import { PlanTimeInput } from '../components/PlanTime';
 import * as P from '../engine/party';
 import type { PartyItem, RecentPreference } from '../engine/types';
 import { blendAt, blendScale, filterText, hasFilter } from '../engine/generator';
 import { BlendChart, mixColors, targetColors } from '../components/Blend';
+import { AvoidSongs } from '../components/AvoidSongs';
 import { RecentSongs } from '../components/RecentSongs';
 import { SourceActions } from '../components/SourcePicker';
 import { blendSummary, formatHm, sourceLabel as labelOf, targetName } from '../lib/rules';
@@ -20,26 +20,35 @@ import { useData } from '../state/data';
 import { useParty } from '../state/party';
 import { formatLong, formatMs } from '../lib/format';
 import { BpmPrefix } from '../components/Bpm';
-import { TempoPanel } from '../components/TempoPanel';
+import { SongMenu } from '../components/SongMenu';
+import { historyMarked, useMarks } from '../components/useMarks';
 import { UndoBar } from '../components/UndoBar';
 
 export default function PartyScreen() {
   const party = useParty();
   const data = useData();
   const s = party.party;
-  const [showHistory, setShowHistory] = useState(false);
   const [sheetKey, setSheetKey] = useState<string | null>(null);
-  const [showActions, setShowActions] = useState(false);
-  useEffect(() => {
-    if (!sheetKey) setShowActions(false);
-  }, [sheetKey]);
+  // Opened from the overview with "Show in list": the songs it is about, until the list changes.
+  const { marks } = useLocalSearchParams<{ marks?: string }>();
+  const fromOverview = !!marks;
+  const [showHistory, setShowHistory] = useState(() => historyMarked(s, marks));
+  const { marked, firstMarked, clearMarks, onMarkedLayout, listRef, onUserScroll } = useMarks(s, marks);
   const [sourceOpen, setSourceOpen] = useState(false);
   /** The preference for recent songs in the source sheet, until it is applied. */
   const [recent, setRecent] = useState<RecentPreference | null>(null);
+  /** The same for the parties to avoid songs from. */
+  const [avoid, setAvoid] = useState<string[] | null>(null);
+  const avoidedNow = P.avoidedParties(s.avoid, party.parties, s.id);
   const openSource = () => {
     setRecent(party.party.recent ?? null);
+    setAvoid(avoidedNow.length ? party.party.avoid! : null);
     setSourceOpen(true);
   };
+  const avoidChanged =
+    P.avoidedParties(avoid, party.parties, s.id)
+      .map((p) => p.id)
+      .join() !== avoidedNow.map((p) => p.id).join();
   const recentChanged = recent?.days !== s.recent?.days || recent?.percent !== s.recent?.percent;
   const [renameOpen, setRenameOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
@@ -69,18 +78,7 @@ export default function PartyScreen() {
     ? `Backup: ${data.playlistName(data.settings.backupPlaylistId)}`
     : 'No backup';
 
-  const sheetItem = sheetKey ? ([...s.manual, ...s.auto].find((i) => i.key === sheetKey) ?? null) : null;
-  const sheetInAuto = !!sheetItem && s.auto.some((i) => i.key === sheetItem.key);
-  /** A manual song spread among the auto songs. */
-  const sheetIsSpread = sheetInAuto && P.isSpread(sheetItem!);
-  const sheetIsAuto = sheetInAuto && !sheetIsSpread;
   const spreadCount = s.auto.filter(P.isSpread).length;
-  // The song playing now (or being listened to in a plan) opens straight into the tempo panel;
-  // in a plan, "More actions…" (showActions) shows its song menu instead.
-  const sheetIsCurrent =
-    !!sheetItem &&
-    !showActions &&
-    (sheetItem.key === s.currentKey || (P.isPlan(s) && sheetItem.key === party.previewKey));
   const pb = party.playback;
   // Playing after all, started in Spotify itself: the message that no device plays is over.
   const { error, clearError } = party;
@@ -98,6 +96,9 @@ export default function PartyScreen() {
   const next = P.nextItem(s);
 
   if (!party.loaded || !data.loaded) return <Loading />;
+
+  const backToOverview = () => (router.canGoBack() ? router.back() : router.replace('/overview'));
+  const openOverview = () => (fromOverview ? backToOverview() : router.push('/overview'));
 
   const autoBadge = (item: PartyItem) => {
     if (item.source === 'backup') return <Badge label="BACKUP" color={colors.backup} />;
@@ -147,6 +148,7 @@ export default function PartyScreen() {
     <Pressable
       key={item.key}
       onPress={() => setSheetKey(item.key)}
+      onLayout={item.key === firstMarked ? onMarkedLayout : undefined}
       style={({ pressed }) => [
         {
           flexDirection: 'row',
@@ -172,6 +174,12 @@ export default function PartyScreen() {
             borderLeftWidth: 3,
             borderLeftColor: colors.auto,
           },
+        marked?.keys.has(item.key) && {
+          backgroundColor: colors.markedRow,
+          borderLeftWidth: 3,
+          borderLeftColor: colors.warn,
+          opacity: pressed ? 0.7 : 1,
+        },
       ]}
     >
       <View style={{ flex: 1, minWidth: 0, paddingVertical: 6 }}>
@@ -181,6 +189,7 @@ export default function PartyScreen() {
             {item.track.name}
           </Text>
           {item.isNew && opts.kind !== 'history' ? <Badge label="NEW" color={colors.ok} /> : null}
+          {item.playedBefore && opts.kind !== 'history' ? <Badge label="PLAYED BEFORE" color={colors.warn} /> : null}
         </View>
         <View style={[styles.row, { gap: 6, marginTop: 2 }]}>
           {item.auto && !item.spread && opts.kind !== 'history' && !detailed ? autoBadge(item) : null}
@@ -273,15 +282,7 @@ export default function PartyScreen() {
               {previewOn ? formatMs(pb!.progressMs) : '0:00'} / {formatMs(previewItem.track.durationMs)}
             </Text>
             {previewOn && pb?.isPlaying ? (
-              <Button
-                small
-                kind="secondary"
-                title="Tap bpm"
-                onPress={() => {
-                  setShowActions(false);
-                  setSheetKey(previewItem.key);
-                }}
-              />
+              <Button small kind="secondary" title="Tap bpm" onPress={() => setSheetKey(previewItem.key)} />
             ) : null}
           </View>
         </>
@@ -424,7 +425,22 @@ export default function PartyScreen() {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
       <Stack.Screen options={{ headerShown: false }} />
-      <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+      {fromOverview ? (
+        // Above the list, not in it: it opens scrolled down to the songs.
+        <View style={[styles.row, { backgroundColor: colors.card, paddingRight: 12, paddingVertical: 8 }]}>
+          <IconButton label="‹" onPress={backToOverview} />
+          <Pressable accessibilityRole="button" style={{ flex: 1, minWidth: 0 }} onPress={backToOverview}>
+            <Text style={[styles.text, { fontWeight: '700' }]}>Back to the overview</Text>
+            {marked ? (
+              <Text numberOfLines={2} style={{ color: colors.warn, fontSize: 13 }}>
+                {marked.label}
+              </Text>
+            ) : null}
+          </Pressable>
+          {marked ? <IconButton label="✕" color={colors.muted} onPress={clearMarks} /> : null}
+        </View>
+      ) : null}
+      <ScrollView ref={listRef} onScrollBeginDrag={onUserScroll} contentContainerStyle={{ paddingBottom: 24 }}>
         <View style={[styles.row, { paddingHorizontal: 6, paddingTop: 18, paddingBottom: 10 }]}>
           <IconButton label="‹" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} />
           <Pressable style={{ flex: 1, minWidth: 0 }} onPress={openSource}>
@@ -438,6 +454,9 @@ export default function PartyScreen() {
               {sourceLabel} · {backupLabel} ▾
             </Text>
           </Pressable>
+          {plan ? (
+            <Button small kind="secondary" title="Overview" onPress={openOverview} style={{ marginRight: 12 }} />
+          ) : null}
           {plan ? null : (
             <Button small kind="secondary" title="End" onPress={() => setEndOpen(true)} style={{ marginRight: 8 }} />
           )}
@@ -509,6 +528,12 @@ export default function PartyScreen() {
                   ? 'Mixes and backup playlist are used up: some songs repeat (marked REPEAT).'
                   : 'The mix playlists ran out: songs marked BACKUP come from the backup playlist.'
               }
+            />
+          ) : null}
+          {s.auto.some((i) => i.playedBefore) ? (
+            <Banner
+              color={colors.warn}
+              text="No other songs were left: songs marked PLAYED BEFORE come from the parties this one avoids."
             />
           ) : null}
           {party.bpmProgress ? (
@@ -794,10 +819,7 @@ export default function PartyScreen() {
             {current && playingHere ? (
               <Pressable
                 accessibilityLabel="Tap the tempo of this song"
-                onPress={() => {
-                  setShowActions(false);
-                  setSheetKey(current.key);
-                }}
+                onPress={() => setSheetKey(current.key)}
                 style={{
                   borderWidth: 1,
                   borderColor: colors.border,
@@ -829,257 +851,35 @@ export default function PartyScreen() {
         </View>
       )}
 
-      {/* Song actions */}
-      <Sheet
-        visible={!!sheetItem}
-        onClose={() => {
-          setSheetKey(null);
-          setShowActions(false);
-        }}
-      >
-        {sheetItem ? (
-          <>
-            {/* The song that's playing: its menu is the tempo panel. Any other song: no tempo
-                part, because you can't tap or confirm a song you don't hear. */}
-            {/* ▶ From 25% is in this sheet, which covers the message on the screen. */}
-            {sheetIsCurrent && plan && party.error ? (
-              <View style={{ marginBottom: 10 }}>
-                <Banner
-                  text={party.error === noDevice() ? noDevice('tap ▶ From 25%') : party.error}
-                  color={colors.danger}
-                  onClose={party.clearError}
-                />
-              </View>
-            ) : null}
-            {sheetIsCurrent ? (
-              <TempoPanel
-                key={sheetItem.key}
-                plain
-                track={sheetItem.track}
-                playing={!!pb?.isPlaying && pb.trackUri === sheetItem.track.uri}
-                onPlayFrom25={plan ? () => void party.previewPlay(sheetItem.key, 0.25) : undefined}
-                onDone={() => setSheetKey(null)}
-                onCancel={() => setSheetKey(null)}
-                footer={
-                  plan ? <Button kind="ghost" title="More actions…" onPress={() => setShowActions(true)} /> : undefined
-                }
-              />
-            ) : (
-              <>
-                <Text style={[styles.title, { fontSize: 18 }]} numberOfLines={2}>
-                  {sheetItem.track.name}
-                </Text>
-                <Text style={styles.muted}>
-                  <BpmPrefix track={sheetItem.track} />
-                  {sheetItem.track.artists.join(', ')} · {formatMs(sheetItem.track.durationMs)}
-                </Text>
-                <View style={{ marginTop: 10 }}>
-                  <TagChips tracks={[sheetItem.track]} />
-                </View>
-                {sheetIsSpread ? (
-                  <Text
-                    style={[
-                      styles.muted,
-                      { backgroundColor: colors.subtle, padding: 10, borderRadius: 10, marginTop: 10 },
-                    ]}
-                  >
-                    A manual song spread among the auto songs. It keeps its place when auto songs change.
-                  </Text>
-                ) : null}
-                {sheetIsAuto ? (
-                  <Text
-                    style={[
-                      styles.muted,
-                      { backgroundColor: colors.subtle, padding: 10, borderRadius: 10, marginTop: 10 },
-                    ]}
-                  >
-                    {sheetItem.source === 'backup'
-                      ? 'From the backup playlist, because the mix playlists ran out.'
-                      : sheetItem.source === 'repeat'
-                        ? 'A repeat: every playlist for this slot is used up.'
-                        : `Picked by mix "${rulesetName(sheetItem.rulesetId)}"${
-                            sheetItem.via?.kind === 'structure'
-                              ? `, a step of structure "${targetName(data, sheetItem.via)}" in the blend`
-                              : ''
-                          }. Replace keeps this mix.`}
-                  </Text>
-                ) : null}
-                <View style={{ marginTop: 6 }}>
-                  {sheetIsSpread ||
-                  (!sheetInAuto &&
-                    !P.isLocked(s, sheetItem.key) &&
-                    sheetItem.key !== s.currentKey &&
-                    s.auto.length > 0) ? (
-                    <SheetAction
-                      icon="↕"
-                      color={colors.manual}
-                      label="Choose the spot"
-                      detail="You choose its place among the auto songs."
-                      onPress={() => {
-                        setSheetKey(null);
-                        router.push(`/choose-spot?key=${encodeURIComponent(sheetItem.key)}`);
-                      }}
-                    />
-                  ) : null}
-                  {sheetIsSpread ? (
-                    <>
-                      <SheetAction
-                        icon="⤒"
-                        color={colors.manual}
-                        label="Move back to manual list"
-                        detail="Goes to the end of the manual list. Its place here closes."
-                        onPress={() => {
-                          party.keepAuto(sheetItem.key);
-                          setSheetKey(null);
-                        }}
-                      />
-                    </>
-                  ) : null}
-                  {!sheetInAuto &&
-                  !P.isLocked(s, sheetItem.key) &&
-                  sheetItem.key !== s.currentKey &&
-                  s.auto.length > 0 ? (
-                    <SheetAction
-                      icon="⇅"
-                      color={colors.auto}
-                      label="Spread"
-                      detail="Moves it to a random spot among the auto songs (not the next 2). ⤒ brings it back."
-                      onPress={() => {
-                        party.spreadManual(sheetItem.key);
-                        setSheetKey(null);
-                      }}
-                    />
-                  ) : null}
-                  {sheetIsAuto ? (
-                    <>
-                      <SheetAction
-                        icon="⤒"
-                        color={colors.manual}
-                        label="Move to manual"
-                        detail="Goes to the end of the manual list. A new song from the same mix takes its place here."
-                        onPress={() => {
-                          party.keepAuto(sheetItem.key);
-                          setSheetKey(null);
-                        }}
-                      />
-                      <SheetAction
-                        icon="⇄"
-                        color={colors.auto}
-                        label="Replace this song"
-                        detail="Removes it and picks another from the same mix, same position."
-                        onPress={() => {
-                          party.replaceAuto(sheetItem.key);
-                          setSheetKey(null);
-                        }}
-                      />
-                      <SheetAction
-                        icon="☰"
-                        color={colors.auto}
-                        label="Choose from the mix…"
-                        detail="You pick the song for this spot."
-                        onPress={() => {
-                          setSheetKey(null);
-                          router.push(`/choose-song?key=${encodeURIComponent(sheetItem.key)}`);
-                        }}
-                      />
-                      <SheetAction
-                        icon="↻"
-                        color={colors.auto}
-                        label="Regenerate from here"
-                        detail="Replaces this song and every auto song after it."
-                        onPress={() => {
-                          party.regenerateFrom(sheetItem.key);
-                          setSheetKey(null);
-                        }}
-                      />
-                    </>
-                  ) : null}
-                  {plan ? (
-                    <>
-                      <SheetAction
-                        icon="▶"
-                        color={colors.auto}
-                        label="Listen from here"
-                        detail="Plays this song, then goes on down the plan. The plan doesn't change."
-                        onPress={() => {
-                          party.previewPlay(sheetItem.key);
-                          setSheetKey(null);
-                        }}
-                      />
-                      <SheetAction
-                        icon="▶"
-                        color={colors.auto}
-                        label="Listen from 25 %"
-                        detail="Starts a quarter into the song, to check it quickly."
-                        onPress={() => {
-                          party.previewPlay(sheetItem.key, 0.25);
-                          setSheetKey(null);
-                        }}
-                      />
-                    </>
-                  ) : null}
-                  {!plan && !P.isLocked(s, sheetItem.key) ? (
-                    <SheetAction
-                      icon="▶"
-                      color={colors.muted}
-                      label="Play now"
-                      detail="Jumps here. Songs skipped over stay in the list."
-                      onPress={() => {
-                        party.playNow(sheetItem.key);
-                        setSheetKey(null);
-                      }}
-                    />
-                  ) : null}
-                  {sheetIsSpread ? (
-                    <SheetAction
-                      icon="✕"
-                      color={colors.danger}
-                      label="Remove"
-                      detail="Removes the song and its place. Nothing takes its place."
-                      onPress={() => {
-                        party.replaceAuto(sheetItem.key);
-                        setSheetKey(null);
-                      }}
-                    />
-                  ) : !sheetIsAuto && !P.isLocked(s, sheetItem.key) ? (
-                    <SheetAction
-                      icon="✕"
-                      color={colors.danger}
-                      label="Remove"
-                      onPress={() => {
-                        party.removeManual(sheetItem.key);
-                        setSheetKey(null);
-                      }}
-                    />
-                  ) : null}
-                </View>
-                <Button
-                  kind="secondary"
-                  title="Cancel"
-                  style={{ marginTop: 14 }}
-                  onPress={() => {
-                    setSheetKey(null);
-                    setShowActions(false);
-                  }}
-                />
-              </>
-            )}
-          </>
-        ) : null}
-      </Sheet>
+      <SongMenu itemKey={sheetKey} onClose={() => setSheetKey(null)} tag={marked?.tag} />
 
       {/* Source picker */}
       <Sheet visible={sourceOpen} onClose={() => setSourceOpen(false)}>
         <>
+          {plan ? null : (
+            <View style={{ marginBottom: 14 }}>
+              <SheetAction
+                icon="◔"
+                color={colors.auto}
+                label="Overview"
+                detail="Tempo, tags and mixes over the evening, and what stands out"
+                onPress={() => {
+                  setSourceOpen(false);
+                  openOverview();
+                }}
+              />
+            </View>
+          )}
           <Text style={[styles.title, { fontSize: 18 }]}>Auto songs come from</Text>
           <Text style={styles.muted}>Changing this regenerates all upcoming auto songs.</Text>
           <RecentSongs source={s.source} value={recent} onChange={setRecent} />
-          {s.source && recentChanged ? (
+          <AvoidSongs source={s.source} value={avoid} onChange={setAvoid} self={s.id} />
+          {s.source && (recentChanged || avoidChanged) ? (
             <View style={{ marginTop: 10, gap: 6 }}>
               <Button
                 title="Apply and pick new songs"
                 onPress={() => {
-                  party.setSource(s.source, recent);
+                  party.setSource(s.source, recent, avoid?.length ? avoid : null);
                   setSourceOpen(false);
                 }}
               />
@@ -1089,7 +889,7 @@ export default function PartyScreen() {
           <SourceActions
             data={data}
             onPick={(src) => {
-              party.setSource(src, recent);
+              party.setSource(src, recent, avoid?.length ? avoid : null);
               setSourceOpen(false);
             }}
           />
@@ -1131,7 +931,8 @@ export default function PartyScreen() {
                 )
               ) {
                 party.deleteParty(s.id);
-                router.replace('/');
+                if (fromOverview) router.dismissTo('/');
+                else router.replace('/');
               }
             }}
           />

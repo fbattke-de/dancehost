@@ -16,7 +16,8 @@ import type { GeneratorContext } from '../engine/generator';
 import { OwnQueue, type OwnSong } from '../engine/ownQueue';
 import * as P from '../engine/party';
 import { numberedName } from '../engine/names';
-import type { GeneratorSource, PartyItem, PartyState, RecentPreference, Track } from '../engine/types';
+import { newChecks } from '../engine/checks';
+import type { GeneratorSource, PartyItem, PartyState, PlanChecks, RecentPreference, Track } from '../engine/types';
 import { restoreItems } from '../engine/restore';
 import { mergeParties } from '../lib/backup';
 import { describe } from '../lib/errors';
@@ -70,6 +71,7 @@ interface PartyValue {
     source: GeneratorSource | null,
     planMs?: number | null,
     recent?: RecentPreference | null,
+    avoid?: string[] | null,
   ) => Promise<void>;
   /** Plan-ahead mode: changes the play time and refills or trims the auto songs. */
   setPlanMs: (ms: number) => Promise<void>;
@@ -78,7 +80,8 @@ interface PartyValue {
   /** Plan-ahead mode: copies the plan into a new live party and opens it. */
   startPlanAsLive: () => Promise<void>;
   playAgain: (id: string) => Promise<void>;
-  reuseSetup: (id: string) => Promise<void>;
+  /** A new party or plan with the setup of this one. Left out: the next free name, and avoiding it (P.avoidForCopy). */
+  reuseSetup: (id: string, name?: string, avoid?: string[] | null) => Promise<void>;
   /** A plan copied with its whole list, as a new plan. */
   copyPlan: (id: string) => Promise<void>;
   /** A party as a new plan: its played songs become the plan's list. */
@@ -86,6 +89,8 @@ interface PartyValue {
   deleteParty: (id: string) => void;
   /** Renames a party or plan (the open one or any other). */
   renameParty: (id: string, name: string) => void;
+  /** Overview: what to check in the open party or plan. New plans start with the last choices. */
+  setChecks: (checks: PlanChecks) => void;
   /** Adds parties from a setup file (a party on both keeps the newer version; the open one is kept). */
   importParties: (list: PartyState[]) => { added: number; updated: number; undo: () => void };
   loaded: boolean;
@@ -99,8 +104,15 @@ interface PartyValue {
   /** Progress while song tempos are looked up for BPM-filtered mixes. */
   bpmProgress: { done: number; total: number } | null;
 
-  /** Changes where auto songs come from and the preference for recent songs, and picks all upcoming ones again. */
-  setSource: (source: GeneratorSource | null, recent?: RecentPreference | null) => Promise<void>;
+  /**
+   * Changes where auto songs come from, the preference for recent songs and the parties to avoid songs
+   * from (each stays if left out), and picks all upcoming ones again.
+   */
+  setSource: (
+    source: GeneratorSource | null,
+    recent?: RecentPreference | null,
+    avoid?: string[] | null,
+  ) => Promise<void>;
   refill: () => Promise<void>;
   /** group: songs added together with the same group undo together. */
   addSong: (track: Track, group?: string) => void;
@@ -327,18 +339,21 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
       id: string,
       fn: (state: PartyState, ctx: GeneratorContext) => PartyState,
       sourceOverride?: GeneratorSource | null,
+      after?: Promise<void>,
     ) => {
       const job = queue.current.then(async () => {
         const p = find(id);
         if (!p) return;
         setBusyId(id);
         try {
+          await after;
           const { ctx, warnings } = await buildContext(
             dataRef.current,
             sourceOverride !== undefined ? sourceOverride : p.source,
             setLoadProgress,
             setBpmProgress,
           );
+          ctx.avoidedKeys = P.avoidedKeysOf(partiesRef.current);
           if (partyRef.current.id === id) setPoolWarnings(warnings);
           update(id, (s) => fn(s, ctx));
         } catch (e) {
@@ -900,6 +915,7 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
         manual: keep(before.manual),
         auto: keep(before.auto),
         endAfter: now.endAfter,
+        checks: now.checks,
         savedUrl: now.savedUrl,
       });
       // Plan: the song being listened to was replaced: go back to it.
@@ -1358,6 +1374,8 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loggedIn, engaged, curName, ended]);
 
+  useEffect(() => dataRef.current.setPartyPlays(engaged), [engaged]);
+
   // Keep the screen on while the party plays, so the app can keep feeding songs to Spotify.
   const screenOn = engaged && (data.settings.keepScreenOn ?? SCREEN_ON_DEFAULT);
   useEffect(() => {
@@ -1397,8 +1415,10 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
     );
   /** Shows a new party (or plan) and fills it with songs. */
   const addAndFill = async (p: PartyState) => {
-    add(p);
-    await run(p.id, (s, ctx) => P.topUp(s, ctx, lookahead()));
+    // Started before the party is shown, so nothing picks from playlists that changed since.
+    const checked = dataRef.current.checkForParty();
+    add(p.checks ? p : { ...p, checks: newChecks(dataRef.current.settings.planChecks) });
+    await run(p.id, (s, ctx) => P.topUp(s, ctx, lookahead()), undefined, checked);
   };
   const change = (fn: (s: PartyState) => PartyState) => update(partyRef.current.id, fn);
   const pausePlayer = async () => {
@@ -1498,21 +1518,15 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
       setPoolWarnings([]);
       show(p);
     },
-    createParty: (name, source, planMs = null, recent = null) => {
-      dataRef.current.clearPools();
-      return addAndFill(P.createParty(name, source, planMs, recent));
-    },
+    createParty: (name, source, planMs = null, recent = null, avoid = null) =>
+      addAndFill(P.createParty(name, source, planMs, recent, avoid)),
     playAgain: async (id) => {
       const p = find(id);
       if (p) await addAndFill(P.copyForReplay(p, freshName(p.name)));
     },
-    reuseSetup: async (id) => {
+    reuseSetup: async (id, name, avoid) => {
       const p = find(id);
-      if (p)
-        await addAndFill({
-          ...P.createParty(freshName(p.name), p.source, p.planMs ?? null, p.recent),
-          blendFit: p.blendFit,
-        });
+      if (p) await addAndFill(P.sameSetup(p, name ?? freshName(p.name), avoid));
     },
     copyPlan: async (id) => {
       const p = find(id);
@@ -1542,6 +1556,10 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
       };
       rename(old, n);
       offerUndo(`Renamed to “${n}”`, () => rename(n, old));
+    },
+    setChecks: (checks) => {
+      change((s) => ({ ...s, checks }));
+      dataRef.current.updateSettings({ planChecks: newChecks(checks) });
     },
     deleteParty: (id) => {
       const before = partiesRef.current;
@@ -1574,11 +1592,11 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
         if (wasLive && !liveIdRef.current) goLive(id);
       });
     },
-    setSource: async (source, recent) => {
+    setSource: async (source, recent, avoid) => {
       const now = partyRef.current.source;
       const same = now?.kind === source?.kind && now?.id === source?.id;
       remember(same ? 'New songs picked' : 'Mix changed');
-      await run(partyRef.current.id, (s, ctx) => P.setSource(s, source, ctx, lookahead(), recent), source);
+      await run(partyRef.current.id, (s, ctx) => P.setSource(s, source, ctx, lookahead(), recent, avoid), source);
     },
     refill: async () => {
       await run(partyRef.current.id, (s, ctx) => P.topUp(s, ctx, lookahead()));

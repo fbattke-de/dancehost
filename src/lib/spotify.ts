@@ -10,6 +10,8 @@ export interface PlaylistInfo {
   imageUrl?: string;
   trackCount: number;
   collaborative?: boolean;
+  /** Spotify's id for this state of the playlist: another one after every change. Only from myPlaylists. */
+  snapshotId?: string;
 }
 
 /** What was chosen last in Find new songs. The source may be somebody else's, so all of it is kept. */
@@ -262,7 +264,7 @@ export class SpotifyClient {
     let next: string | null = '/me/playlists?limit=50';
     while (next) {
       const page: Json = await this.request(next);
-      for (const p of page.items ?? []) if (p) out.push(mapPlaylist(p));
+      for (const p of page.items ?? []) if (p) out.push({ ...mapPlaylist(p), snapshotId: p.snapshot_id });
       next = page.next;
     }
     return out;
@@ -272,16 +274,18 @@ export class SpotifyClient {
    * Songs of a playlist that play in the user's country. Greyed-out songs (not in Spotify's
    * catalogue there) are left out, so they are never picked or played. Works for the user's own
    * playlists and other people's that the user can open, but not for playlists made by Spotify.
+   * beforePage: called before each request; the request waits for it.
    */
-  async playlistTracks(playlistId: string): Promise<Track[]> {
-    return (await this.playlistRows(playlistId)).flatMap((r) => (r.playable ? [r.track] : []));
+  async playlistTracks(playlistId: string, beforePage?: () => Promise<void>): Promise<Track[]> {
+    return (await this.playlistRows(playlistId, beforePage)).flatMap((r) => (r.playable ? [r.track] : []));
   }
 
   /** All songs of a playlist, also greyed-out ones and local files (playable: false). */
-  async playlistRows(playlistId: string): Promise<PlaylistRow[]> {
+  async playlistRows(playlistId: string, beforePage?: () => Promise<void>): Promise<PlaylistRow[]> {
     const out: PlaylistRow[] = [];
     let next: string | null = `/playlists/${encodeURIComponent(playlistId)}/items?limit=50&market=from_token`;
     while (next) {
+      await beforePage?.();
       const page: Json = await this.request(next);
       for (const el of page.items ?? []) {
         const raw = el?.item ?? el?.track;

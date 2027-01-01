@@ -107,6 +107,8 @@ export interface PartyItem {
   spread?: boolean;
   /** For auto items of a party that prefers recently added songs: added within its days when picked. */
   isNew?: boolean;
+  /** For auto items: the song is from a party to avoid, used because the mix had no others left. */
+  playedBefore?: boolean;
 }
 
 /** Prefer recently added songs: this share of the picks comes from songs added in the last `days` days. */
@@ -152,6 +154,36 @@ export interface PartyState {
   blendFit?: boolean;
   /** Prefer recently added songs in this party. Missing or null: off. */
   recent?: RecentPreference | null;
+  /**
+   * Auto songs avoid the songs of these parties and plans (ids). Missing, null or empty: off. An id
+   * whose party was deleted stays and counts for nothing, so bringing the party back is enough.
+   */
+  avoid?: string[] | null;
+  /** What the overview's "Check" looks for. Missing in parties from before 0.91: see readChecks. */
+  checks?: PlanChecks | null;
+}
+
+export type CheckId =
+  'fast' | 'slow' | 'jump' | 'tempo' | 'tag' | 'artistOften' | 'artistClose' | 'leftovers' | 'twice';
+
+/** The user's choices for the checks of one party or plan (see engine/overview). */
+export interface PlanChecks {
+  /** Checks switched off. */
+  off: CheckId[];
+  /** Faster (slower) than this counts as fast (slow). null: the suggestion, which follows the songs of the list. */
+  fastBpm: number | null;
+  slowBpm: number | null;
+  /** More than this many fast (slow) songs in a row stand out. */
+  fastRow: number;
+  slowRow: number;
+  /** A tempo change stands out when it is more than this share (%) of the plan's bpm span. */
+  jumpShare: number;
+  /** Tags that should come up at least this often. */
+  tagGaps: { tag: string; minutes: number }[];
+  /** More than this many songs by one artist stand out. */
+  artistMax: number;
+  /** Songs by one artist should be at least this far apart. null: the Artist spacing setting. */
+  artistApart: number | null;
 }
 
 export const PLAYED_THRESHOLD_MS = 20_000;

@@ -1,3 +1,4 @@
+import { newChecks } from './checks';
 import { addKeys, artistKeys, isUsed, songKeys } from './songKey';
 import {
   addedWithin,
@@ -32,9 +33,11 @@ export function createParty(
   source: GeneratorSource | null,
   planMs: number | null = null,
   recent: RecentPreference | null = null,
+  avoid: string[] | null = null,
 ): PartyState {
   return {
     recent,
+    avoid,
     blendFit: true,
     planMs: planMs && planMs > 0 ? planMs : null,
     id: newKey(),
@@ -163,7 +166,7 @@ function makeAutoItem(
   avoidArtists?: Set<string>,
 ): PartyItem | null {
   const rid = slot.rulesetId;
-  const pick = pickTrack(ctx, rid, used, avoidArtists, state.recent);
+  const pick = pickTrack(ctx, rid, used, avoidArtists, state.recent, songsToAvoid(state, ctx));
   if (!pick) return null;
   addKeys(pick.track, used);
   return {
@@ -177,8 +180,46 @@ function makeAutoItem(
     ...(pick.entryIndex != null ? { entryIndex: pick.entryIndex } : {}),
     source: pick.source,
     ...newMark(state, pick.track),
+    ...(pick.avoided ? { playedBefore: true } : {}),
     playedMs: 0,
   };
+}
+
+/** The parties and plans a party avoids songs from, as far as they still exist. Never the party itself. */
+export function avoidedParties(ids: string[] | null | undefined, parties: PartyState[], self?: string): PartyState[] {
+  return ids?.length ? parties.filter((p) => p.id !== self && ids.includes(p.id)) : [];
+}
+
+/** The songs of a party or plan that others avoid: those played for at least 20 seconds, or a plan's whole list. */
+export function songsPlayedOrPlanned(state: PartyState): Track[] {
+  return isPlan(state) ? planTracks(state) : playedTracks(state);
+}
+
+/** All keys of the songs of these parties and plans, and how many different songs they are. */
+export function avoidedSongs(parties: PartyState[]): { keys: Set<string>; count: number } {
+  const keys = new Set<string>();
+  let count = 0;
+  for (const track of parties.flatMap(songsPlayedOrPlanned)) {
+    if (!isUsed(track, keys)) count++;
+    addKeys(track, keys);
+  }
+  return { keys, count };
+}
+
+/** Looks up the song keys of parties to avoid (GeneratorContext.avoidedKeys); each list is read once. */
+export function avoidedKeysOf(parties: PartyState[]): (ids: string[]) => Set<string> {
+  const done = new Map<string, Set<string>>();
+  return (ids) => {
+    const list = ids.join(' ');
+    let keys = done.get(list);
+    if (!keys) done.set(list, (keys = avoidedSongs(avoidedParties(ids, parties)).keys));
+    return keys;
+  };
+}
+
+function songsToAvoid(state: PartyState, ctx: GeneratorContext): Set<string> | undefined {
+  const ids = state.avoid?.filter((id) => id !== state.id);
+  return ids?.length ? ctx.avoidedKeys?.(ids) : undefined;
 }
 
 /** True for a party in plan-ahead mode. */
@@ -362,7 +403,7 @@ export function chooseAuto(
 ): PartyState {
   const idx = state.auto.findIndex((i) => i.key === key);
   if (idx < 0 || isSpread(state.auto[idx])) return state;
-  const { isNew: _, ...slot } = state.auto[idx];
+  const { isNew: _, playedBefore: __, ...slot } = state.auto[idx];
   // A new key: a song already waiting in Spotify's queue under the old one is not this song.
   const item: PartyItem = {
     ...slot,
@@ -509,7 +550,7 @@ function planned(state: PartyState, ctx: GeneratorContext): PartyState {
 }
 
 /**
- * Changes the ruleset or structure (and the preference for recent songs) and regenerates all auto songs. Spread manual songs keep their
+ * Changes the ruleset or structure (and the preference for recent songs and the parties to avoid) and regenerates all auto songs. Spread manual songs keep their
  * places among them.
  */
 export function setSource(
@@ -518,8 +559,9 @@ export function setSource(
   ctx: GeneratorContext,
   lookahead?: number,
   recent: RecentPreference | null = state.recent ?? null,
+  avoid: string[] | null = state.avoid ?? null,
 ): PartyState {
-  let out: PartyState = { ...state, source, recent, auto: [], nextPatternIndex: 0 };
+  let out: PartyState = { ...state, source, recent, avoid, auto: [], nextPatternIndex: 0 };
   const last = state.auto.findLastIndex(isSpread);
   if (last >= 0) {
     const kept = state.auto.filter(isSpread);
@@ -695,12 +737,31 @@ export function copyForReplay(state: PartyState, name: string): PartyState {
     ...createParty(name, state.source),
     blendFit: state.blendFit,
     recent: state.recent,
+    avoid: state.avoid,
+    checks: state.checks,
     manual,
     auto,
     nextPatternIndex: state.nextPatternIndex,
   };
   for (const i of [...manual, ...auto]) out = { ...out, excludedSongKeys: excludeTrack(out, i.track) };
   return out;
+}
+
+/**
+ * The parties and plans a copy with the same setup avoids unless the user chooses others: the one it
+ * comes from, and those that one avoids.
+ */
+export function avoidForCopy(state: PartyState): string[] {
+  return [...new Set([state.id, ...(state.avoid ?? [])])];
+}
+
+/** A new party or plan with the setup of another one, still empty. avoid: see avoidForCopy; null for none. */
+export function sameSetup(state: PartyState, name: string, avoid: string[] | null = avoidForCopy(state)): PartyState {
+  return {
+    ...createParty(name, state.source, state.planMs ?? null, state.recent, avoid?.length ? avoid : null),
+    blendFit: state.blendFit,
+    ...(state.checks ? { checks: newChecks(state.checks) } : {}),
+  };
 }
 
 /** A copy of a plan with its whole list, as a new plan to change. */

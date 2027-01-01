@@ -1,3 +1,4 @@
+import { readChecks } from '../engine/checks';
 import { parseDuplicateChoices, type DuplicateChoices } from '../engine/duplicates';
 import { parseNewSongs, type NewSongsState } from '../engine/newSongs';
 import type { Blend, PartyItem, PartyState, Ruleset, Structure } from '../engine/types';
@@ -158,11 +159,14 @@ export function parseBackup(text: string): Backup {
       excludedSongKeys: arr<string>(p.excludedSongKeys).filter(isText),
       source: p.source && isText(p.source.id) && isText(p.source.kind) ? p.source : null,
       recent: p.recent && isNumber(p.recent.days) && isNumber(p.recent.percent) ? p.recent : null,
+      avoid: Array.isArray(p.avoid) ? p.avoid.filter(isText) : null,
+      checks: p.checks ? readChecks(p.checks) : null,
     };
   });
   const st: Record<string, unknown> = b.settings && typeof b.settings === 'object' ? { ...b.settings } : {};
   for (const k of ['lookahead', 'artistSpacing'] as const)
     if (k in st && !(isNumber(st[k]) && (st[k] as number) >= 0 && (st[k] as number) <= 200)) delete st[k];
+  if ('planChecks' in st) st.planChecks = readChecks(st.planChecks);
   if ('nameTemplate' in st && !isText(st.nameTemplate)) delete st.nameTemplate;
   const tempos: Record<string, StoredBpm> = {};
   if (b.tempos && typeof b.tempos === 'object') {

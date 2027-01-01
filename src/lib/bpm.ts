@@ -367,6 +367,20 @@ export function isManualBpm(trackId: string): boolean {
   return !!cache.get(trackId)?.manual;
 }
 
+/** Re-renders when any tempo changes; the number changes with it (for useMemo). */
+export function useBpmChanges(): number {
+  const [n, count] = useState(0);
+  useEffect(() => {
+    const l = () => count((x) => x + 1);
+    listeners.add(l);
+    void load().then(l);
+    return () => {
+      listeners.delete(l);
+    };
+  }, []);
+  return n;
+}
+
 /** Re-renders when any tempo changes; returns the raw value for one song (see bpmOf). */
 export function useBpmValue(trackId: string | undefined): number | null | undefined {
   const [, force] = useState(0);

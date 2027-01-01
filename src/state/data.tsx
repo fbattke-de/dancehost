@@ -1,14 +1,23 @@
 import type { Backup } from '../lib/backup';
 import { clientId, isCustomClientId } from '../lib/auth';
-import { Platform } from 'react-native';
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Platform } from 'react-native';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { renameTagInExpr } from '../engine/filterExpr';
 import { mergeDuplicateChoices, type Answers } from '../engine/duplicates';
 import { mergeNewSongs, NO_NEW_SONGS, type NewSongsState } from '../engine/newSongs';
 import { renameTag, tagsOf as tagsOfSong, withTag, type SongTags } from '../engine/songTags';
-import type { Blend, Ruleset, Structure, Track } from '../engine/types';
+import type { Blend, PlanChecks, Ruleset, Structure, Track } from '../engine/types';
 import { isSpotifyMade, SpotifyError, type LastChosen, type PlaylistInfo } from '../lib/spotify';
-import { forgetPool, readPool, savePool } from '../lib/poolStore';
+import { PlaylistLibrary } from '../lib/playlistLibrary';
 import { KEYS, readJSON, setJSON } from '../lib/storage';
 import { restoreItems, restoreKeys, restoreSongTags, restoreWords } from '../engine/restore';
 import { useAuth } from './auth';
@@ -37,6 +46,8 @@ export interface Settings {
   detailTags?: boolean;
   /** Keep the screen on while a party plays (not set: see SCREEN_ON_DEFAULT). */
   keepScreenOn?: boolean;
+  /** The overview's checks as chosen last, for the next new plan (see engine/checks). */
+  planChecks?: PlanChecks;
 }
 
 export const DEFAULT_TAGS = [
@@ -131,12 +142,18 @@ export interface DataValue {
   /** Replaces settings, rulesets, structures, blends and song tags with those from an export file, and adds its skipped songs and duplicate answers. Returns its undo. */
   importBackup: (b: Backup) => () => void;
 
+  /** The songs of all playlists, and what is known about how up to date they are. */
+  library: PlaylistLibrary;
   /**
-   * Songs of a playlist, loaded once per app session (again after clearPools or a refresh of the
-   * playlists). Without a connection: the songs saved on the phone, if it was ever read.
+   * Songs of a playlist: those at hand, or read from Spotify if the playlist is new or has changed.
+   * Without a connection: the songs saved on the phone, if it was ever read.
    */
   getPool: (playlistId: string) => Promise<Track[]>;
-  /** Playlists are read again when needed next; without a connection the songs read before are used. */
+  /** Before picking songs for a new party: looks for changed playlists, without a long wait. */
+  checkForParty: () => Promise<void>;
+  /** A party plays: reading playlists in the background slows down. */
+  setPartyPlays: (on: boolean) => void;
+  /** All playlists are read again when needed next; without a connection the songs read before are used. */
   clearPools: () => void;
   /** Songs were taken out of a playlist in Spotify (or added: a negative count): read it again when needed next. */
   songsRemoved: (playlistId: string, count: number) => void;
@@ -165,8 +182,8 @@ function dropTarget(blends: Blend[], kind: 'ruleset' | 'structure', id: string):
   return blends.map((b) => ({ ...b, keys: b.keys.filter((k) => !(k.target.kind === kind && k.target.id === id)) }));
 }
 
-/** Without a connection, playlists are asked for again after this long. */
-const OFFLINE_RETRY_MS = 5 * 60_000;
+/** Coming back to the app looks for changed playlists, but not more often than this. */
+const CHECK_GAP_MS = 30_000;
 
 /**
  * The Android app goes on in the background with the screen off. A web page stops then, and on
@@ -253,18 +270,6 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [playlistsLoading, setPlaylistsLoading] = useState(false);
   const [playlistsError, setPlaylistsError] = useState<string | null>(null);
   const [playlistsErrorStatus, setPlaylistsErrorStatus] = useState<number | null>(null);
-  /**
-   * The songs of playlists read so far. stale: read again when needed next, but after a failed try
-   * (no connection) not before retryAt, so picking songs without internet doesn't wait each time.
-   */
-  const pools = useRef(new Map<string, { songs: Promise<Track[]>; stale: boolean; at: number; retryAt?: number }>());
-  const clearPools = useCallback((olderThanMs = 0) => {
-    for (const p of pools.current.values())
-      if (Date.now() - p.at >= olderThanMs) {
-        p.stale = true;
-        p.retryAt = undefined;
-      }
-  }, []);
   const [readable, setReadable] = useState<Record<string, boolean>>({});
   const [lastAdded, setLastAdded] = useState<Record<string, number>>({});
   const lastAddedFor = useRef<Record<string, number>>({}); // song count when looked up
@@ -292,62 +297,53 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     [client, playlists],
   );
 
-  const refreshPlaylists = useCallback(async () => {
-    setPlaylistsLoading(true);
-    setPlaylistsError(null);
-    setPlaylistsErrorStatus(null);
-    try {
-      const list = await client.myPlaylists();
-      setPlaylists(() => list);
-      clearPools(30_000); // Not those read just now, while the app started.
-      setReadable({});
-    } catch (e) {
-      setPlaylistsError(e instanceof Error ? e.message : String(e));
-      setPlaylistsErrorStatus(e instanceof SpotifyError ? e.status : null);
-    } finally {
+  const library = useMemo(
+    () =>
+      new PlaylistLibrary(client, {
+        onPlaylists: (list) => {
+          setPlaylists(() => list);
+          setPlaylistsError(null);
+          setPlaylistsErrorStatus(null);
+        },
+        onReadable: (id, can) => setReadable((prev) => (prev[id] === can ? prev : { ...prev, [id]: can })),
+      }),
+    [client, setPlaylists],
+  );
+  useEffect(() => {
+    library.open();
+    return () => library.close();
+  }, [library]);
+  useEffect(() => library.setList(playlists), [library, playlists]);
+  useEffect(() => library.setUser(user?.id ?? null), [library, user?.id]);
+
+  const loadPlaylists = useCallback(
+    async (check: () => Promise<boolean>) => {
+      setPlaylistsLoading(true);
+      setPlaylistsError(null);
+      setPlaylistsErrorStatus(null);
+      if (await check()) setReadable({});
+      else {
+        const e = library.getStatus().error;
+        setPlaylistsError(e instanceof Error ? e.message : String(e));
+        setPlaylistsErrorStatus(e instanceof SpotifyError ? e.status : null);
+      }
       setPlaylistsLoading(false);
-    }
-  }, [client, setPlaylists, clearPools]);
+    },
+    [library],
+  );
+  const refreshPlaylists = useCallback(() => loadPlaylists(() => library.refresh()), [library, loadPlaylists]);
 
   useEffect(() => {
-    if (loggedIn) void refreshPlaylists();
-  }, [loggedIn, refreshPlaylists]);
-
-  const getPool = useCallback(
-    (playlistId: string) => {
-      const have = pools.current.get(playlistId);
-      if (have && (!have.stale || Date.now() < (have.retryAt ?? 0))) return have.songs;
-      const load = client.playlistTracks(playlistId).then(
-        (tracks) => {
-          setReadable((r) => ({ ...r, [playlistId]: true }));
-          void savePool(playlistId, tracks);
-          return tracks;
-        },
-        async (e) => {
-          const refused = e instanceof SpotifyError && (e.status === 403 || e.status === 404);
-          if (refused) {
-            setReadable((r) => ({ ...r, [playlistId]: false }));
-            void forgetPool(playlistId);
-          }
-          // No connection: the songs read before, now or in an earlier session, are better than none.
-          const before = refused ? null : ((await have?.songs.catch(() => null)) ?? (await readPool(playlistId)));
-          const current = pools.current.get(playlistId);
-          if (before) {
-            if (current?.songs === load) {
-              current.stale = true;
-              current.retryAt = Date.now() + OFFLINE_RETRY_MS;
-            }
-            return before;
-          }
-          if (current?.songs === load) pools.current.delete(playlistId);
-          throw e;
-        },
-      );
-      pools.current.set(playlistId, { songs: load, stale: false, at: Date.now() });
-      return load;
-    },
-    [client],
-  );
+    if (loggedIn) void loadPlaylists(() => library.check());
+  }, [loggedIn, library, loadPlaylists]);
+  useEffect(() => {
+    if (!loggedIn) return;
+    const sub = AppState.addEventListener('change', (s) => {
+      library.setActive(s === 'active');
+      if (s === 'active') void library.check(CHECK_GAP_MS);
+    });
+    return () => sub.remove();
+  }, [loggedIn, library]);
 
   /** Renames a tag everywhere, or with null deletes it. Returns its undo. */
   const changeTag = (from: string, to: string | null) =>
@@ -524,14 +520,13 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       return all(undos);
     },
 
-    getPool,
-    clearPools: () => clearPools(),
+    library,
+    getPool: (playlistId) => library.get(playlistId),
+    checkForParty: () => library.checkForParty(),
+    setPartyPlays: (on) => library.setPartyPlays(on),
+    clearPools: () => library.forget(),
     songsRemoved: (playlistId, count) => {
-      const pool = pools.current.get(playlistId);
-      if (pool) {
-        pool.stale = true;
-        pool.retryAt = undefined;
-      }
+      library.changed(playlistId);
       setPlaylists((prev) =>
         prev.map((p) => (p.id === playlistId ? { ...p, trackCount: Math.max(0, p.trackCount - count) } : p)),
       );
@@ -545,4 +540,10 @@ export function useData(): DataValue {
   const v = useContext(DataContext);
   if (!v) throw new Error('useData outside DataProvider');
   return v;
+}
+
+/** How up to date the songs of the user's playlists are; the component follows changes. */
+export function useLibraryStatus() {
+  const { library } = useData();
+  return useSyncExternalStore(library.subscribe, library.getStatus, library.getStatus);
 }

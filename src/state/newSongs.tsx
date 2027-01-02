@@ -66,8 +66,8 @@ interface NewSongsValue {
   /** What was chosen in this round, and the songs that will be added. */
   open: Decided[];
   waiting: number;
-  /** Decides the current song and goes on. before: decides the song before it instead, and stays. */
-  choose: (what: Decided['what'], before?: boolean) => void;
+  /** Decides the current song and goes on. at: decides that song of the round instead, and stays. */
+  choose: (what: Decided['what'], at?: number) => void;
   /** The song ended without a choice: goes on to the next one. False after the last one. */
   pass: () => boolean;
   back: () => void;
@@ -260,12 +260,12 @@ export function NewSongsProvider({ children }: { children: React.ReactNode }) {
     setFromStart: (on) => setLast((prev) => ({ ...prev, fromStart: on })),
     open: pair?.open ?? [],
     waiting: chosen(pair).length,
-    choose: (what, before = false) => {
-      const index = round ? round.index - (before ? 1 : 0) : -1;
+    choose: (what, at) => {
+      const index = at ?? round?.index ?? -1;
       if (!round?.songs[index] || !found || ending) return;
       const now = Date.now();
       update((prev) => decide(prev, found.comparison, round, index, what, now));
-      if (!before) setRound({ ...round, index: index + 1, played: false });
+      if (at === undefined) setRound({ ...round, index: index + 1, played: false });
     },
     pass: () => {
       if (!round || ending || round.index >= round.songs.length - 1) return false;

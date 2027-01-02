@@ -60,6 +60,10 @@ export const StyleSheet = { create: <T>(s: T) => s, hairlineWidth: 1 };
 export const Linking = { openURL: async () => undefined };
 export const Alert = { alert: () => undefined };
 export const useWindowDimensions = () => ({ width: 390, height: 844, scale: 2, fontScale: 1 });
+export const AccessibilityInfo = {
+  said: [] as string[],
+  announceForAccessibility: (text: string) => void AccessibilityInfo.said.push(text),
+};
 export const PermissionsAndroid = { request: async () => 'granted' };
 
 export const SafeAreaView = 'SafeAreaView';
@@ -136,8 +140,7 @@ export const setItemAsync = async (k: string, v: string) => void device.secrets.
 export const deleteItemAsync = async (k: string) => void device.secrets.delete(k);
 
 export const Paths = { document: 'document', cache: 'cache' };
-const joined = (parts: (string | { uri: string })[]) =>
-  parts.map((p) => (typeof p === 'string' ? p : p.uri)).join('/');
+const joined = (parts: (string | { uri: string })[]) => parts.map((p) => (typeof p === 'string' ? p : p.uri)).join('/');
 export class Directory {
   uri: string;
   exists = true;

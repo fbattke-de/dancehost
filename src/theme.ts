@@ -34,6 +34,10 @@ export const colors = {
   padFlashBg: '#252040',
   padFlashBorder: '#4A3FA8',
   padFlashText: '#FFB596',
+  /** The panel for a song that ended without a choice, in Find new songs. */
+  previousBorder: '#5B4BC4',
+  previousText: '#C9C2E0',
+  previousSkip: '#4B3F94',
 };
 
 /** Distinct colours for rulesets and percentage bars. */

@@ -1,7 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { router } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
-import { Image, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Image, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Banner, Button, colors, Loading, notify, styles } from '../../components/ui';
 import { POLL_MS, SWITCH_EARLY_MS } from '../../engine/follow';
@@ -295,6 +295,107 @@ function useRoundPlayer(track: Track | null, round: string, from: number, onEnd:
   };
 }
 
+/** So long a song that ended undecided can still be decided at the top. */
+const PREVIOUS_MS = 30_000;
+/** Above and below the buttons of that panel, and the line that runs down. */
+const PREVIOUS_PAD = 7;
+const PREVIOUS_LINE = 3;
+/** Between the parts of the screen. */
+const GAP = 8;
+
+/** Its height: fixed, so that the screen below is divided right at once. */
+function previousHeight(fontScale: number) {
+  return Math.max(46, Math.ceil(40 * Math.min(fontScale, 1.4))) + 2 * PREVIOUS_PAD + PREVIOUS_LINE + 3;
+}
+
+/** The song before ended without a choice: it can still be copied or skipped here, until the time is up. */
+function PreviousPanel({
+  name,
+  until,
+  height,
+  onChoose,
+  onOver,
+}: {
+  name: string;
+  until: number;
+  height: number;
+  onChoose: (what: 'copy' | 'skip') => void;
+  onOver: () => void;
+}) {
+  const { width } = useWindowDimensions();
+  const [left, setLeft] = useState(PREVIOUS_MS);
+  const over = useRef(onOver);
+  useEffect(() => {
+    over.current = onOver;
+  });
+  // By the clock: no timer runs while the app is in the background.
+  useEffect(() => {
+    const id = setInterval(() => {
+      const ms = until - Date.now();
+      setLeft(ms);
+      if (ms <= 0) over.current();
+    }, 250);
+    return () => clearInterval(id);
+  }, [until]);
+  useEffect(() => {
+    if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(`Previous song: ${name}. Copy or skip it.`);
+  }, [name, until]);
+  const button = (what: 'copy' | 'skip', title: string, bg: string, fg: string) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${title} ${name}`}
+      onPress={() => onChoose(what)}
+      style={({ pressed }) => ({
+        width: width < 380 ? 66 : 78,
+        height: 46,
+        borderRadius: 12,
+        backgroundColor: bg,
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: pressed ? 0.75 : 1,
+      })}
+    >
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ color: fg, fontSize: 16, fontWeight: '700' }}>
+        {title}
+      </Text>
+    </Pressable>
+  );
+  return (
+    <View
+      role={Platform.OS === 'web' ? 'alert' : undefined}
+      style={{
+        height,
+        borderRadius: 14,
+        borderWidth: 1.5,
+        borderColor: colors.previousBorder,
+        backgroundColor: colors.padBg,
+        overflow: 'hidden',
+      }}
+    >
+      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, paddingRight: 8 }}>
+        <Text
+          numberOfLines={2}
+          maxFontSizeMultiplier={1.4}
+          style={{ flex: 1, minWidth: 0, color: colors.previousText, fontSize: 15, lineHeight: 20 }}
+        >
+          Previous: <Text style={{ color: colors.text, fontWeight: '700' }}>{name}</Text>
+        </Text>
+        {button('copy', 'Copy', colors.accent, colors.accentText)}
+        {button('skip', 'Skip', colors.previousSkip, '#FFFFFF')}
+      </View>
+      <View style={{ height: PREVIOUS_LINE, backgroundColor: colors.padPressed }}>
+        <View
+          style={{
+            height: PREVIOUS_LINE,
+            backgroundColor: colors.auto,
+            width: `${Math.min(100, Math.max(0, (left / PREVIOUS_MS) * 100))}%`,
+          }}
+        />
+      </View>
+    </View>
+  );
+}
+
 function BigButton({
   icon,
   title,
@@ -303,6 +404,7 @@ function BigButton({
   bg,
   fg = colors.text,
   size,
+  room,
   disabled,
   onPress,
 }: {
@@ -314,9 +416,24 @@ function BigButton({
   bg: string;
   fg?: string;
   size: number;
+  /** The button is only this high for now: the icon shrinks to fit. */
+  room?: number;
   disabled?: boolean;
   onPress: () => void;
 }) {
+  const { fontScale } = useWindowDimensions();
+  const titleSize = size > 48 ? 21 : 18;
+  const noteTop = size > 48 ? 12 : 6;
+  let iconSize = size;
+  let showDetail = !!detail;
+  let top = 8;
+  if (room !== undefined) {
+    if (note) top = noteTop + 10 + 18 * fontScale;
+    const free = room - top - 8 - titleSize * 1.4 * fontScale;
+    const detailHeight = 13 * 1.4 * fontScale;
+    showDetail = showDetail && free >= detailHeight;
+    iconSize = Math.min(size, free - (showDetail ? detailHeight : 0));
+  }
   return (
     <Pressable
       accessibilityRole="button"
@@ -332,6 +449,7 @@ function BigButton({
         alignItems: 'center',
         justifyContent: 'center',
         padding: 8,
+        paddingTop: top,
         overflow: 'hidden',
         opacity: disabled ? 0.35 : pressed ? 0.75 : 1,
       })}
@@ -340,7 +458,7 @@ function BigButton({
         <View
           style={{
             position: 'absolute',
-            top: size > 48 ? 12 : 6,
+            top: noteTop,
             backgroundColor: colors.bg,
             borderRadius: 14,
             paddingHorizontal: 10,
@@ -352,11 +470,11 @@ function BigButton({
           </Text>
         </View>
       ) : null}
-      <MaterialIcons name={icon} size={size} color={fg} />
-      <Text numberOfLines={1} style={{ color: fg, fontSize: size > 48 ? 21 : 18, fontWeight: '700' }}>
+      {iconSize >= 14 ? <MaterialIcons name={icon} size={iconSize} color={fg} /> : null}
+      <Text numberOfLines={1} style={{ color: fg, fontSize: titleSize, fontWeight: '700' }}>
         {title}
       </Text>
-      {detail ? (
+      {showDetail ? (
         <Text numberOfLines={1} style={{ color: fg, opacity: 0.75, fontSize: 13, maxWidth: '100%' }}>
           {detail}
         </Text>
@@ -464,10 +582,12 @@ export default function ListenScreen() {
   const ns = useNewSongs();
   const party = useParty();
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { height, fontScale } = useWindowDimensions();
   const { round, target, open } = ns;
   const item = round?.songs[round.index] ?? null;
   const endedAt = useRef(0);
+  /** The song that ended last without a choice, while it can still be decided at the top. */
+  const [previous, setPrevious] = useState<{ index: number; until: number } | null>(null);
   const { ended, position, forward, dropJump, restart } = useRoundPlayer(
     item?.track ?? null,
     `${round?.index}`,
@@ -475,11 +595,15 @@ export default function ListenScreen() {
     round?.played || ns.fromStart ? 0 : QUARTER,
     () => {
       const on = ns.pass();
-      if (on) endedAt.current = Date.now();
-      return on;
+      if (!on) return false;
+      endedAt.current = Date.now();
+      if (round && !choiceOf(open, item?.track)) setPrevious({ index: round.index, until: Date.now() + PREVIOUS_MS });
+      return true;
     },
   );
   const lastTap = useRef(0);
+  /** The height of the buttons without the panel. */
+  const [full, setFull] = useState(0);
 
   // Opened by its address, or after a reload: the start screen offers to continue.
   const going = useRef(false);
@@ -525,10 +649,22 @@ export default function ListenScreen() {
     once(() => {
       const late = Date.now() - endedAt.current < LATE_TAP_MS;
       endedAt.current = 0;
-      ns.choose(what, late);
+      if (!late) return ns.choose(what);
+      ns.choose(what, index - 1);
+      if (previous?.index === index - 1) setPrevious(null);
     });
+  const back = once(() => {
+    if (previous && previous.index >= index - 1) setPrevious(null);
+    ns.back();
+  });
+  const earlier = previous && !ns.ending ? songs[previous.index] : undefined;
+  const panel = previousHeight(fontScale);
+  // While the panel shows, only Copy and Skip get lower: everything below stays where it is.
+  const lower = earlier && full ? (full - GAP) / 2 : undefined;
+  const room = lower === undefined ? undefined : lower - panel - GAP;
   const end = async () => {
     going.current = true;
+    setPrevious(null);
     dropJump();
     try {
       await ns.end();
@@ -544,7 +680,23 @@ export default function ListenScreen() {
 
   return (
     <View style={[styles.screen, { alignItems: 'center', paddingTop: insets.top }]}>
-      <View style={{ flex: 1, width: '100%', maxWidth: 720, padding: 10, gap: 8 }}>
+      <View style={{ flex: 1, width: '100%', maxWidth: 720, padding: 10, gap: GAP }}>
+        {previous && earlier ? (
+          <PreviousPanel
+            // Another song: a new panel with its own time.
+            key={previous.until}
+            name={earlier.track.name}
+            until={previous.until}
+            height={panel}
+            onChoose={(what) =>
+              once(() => {
+                ns.choose(what, previous.index);
+                setPrevious(null);
+              })()
+            }
+            onOver={() => setPrevious(null)}
+          />
+        ) : null}
         <View style={[styles.row, { gap: 12, paddingHorizontal: 6, paddingTop: small ? 0 : 6 }]}>
           <Image
             source={item?.track.imageUrl ? { uri: item.track.imageUrl } : undefined}
@@ -572,7 +724,13 @@ export default function ListenScreen() {
         <SongBar position={position} durationMs={item?.track.durationMs ?? 0} />
         {error ? <Banner text={error} color={colors.danger} onClose={party.clearError} /> : null}
 
-        <View style={{ flex: 1, minHeight: 0, gap: 8, marginTop: 4 }}>
+        <View
+          style={{ flex: 1, minHeight: 0, gap: GAP, marginTop: 4 }}
+          onLayout={(e) => {
+            const h = e.nativeEvent.layout.height + (earlier ? panel + GAP : 0);
+            setFull((prev) => (Math.abs(prev - h) < 1 ? prev : h));
+          }}
+        >
           <View style={{ flex: 1, minHeight: 0, flexDirection: 'row', gap: 8 }}>
             <BigButton
               icon="add"
@@ -582,6 +740,7 @@ export default function ListenScreen() {
               bg={colors.accent}
               fg={colors.accentText}
               size={icon}
+              room={room}
               disabled={!item}
               onPress={choose('copy')}
             />
@@ -597,11 +756,18 @@ export default function ListenScreen() {
               }
               bg={colors.padPressed}
               size={icon}
+              room={room}
               disabled={!item}
               onPress={choose('skip')}
             />
           </View>
-          <View style={{ flex: 1, minHeight: 0, flexDirection: 'row', gap: 8 }}>
+          <View
+            style={{
+              ...(lower === undefined ? { flex: 1, minHeight: 0 } : { height: lower }),
+              flexDirection: 'row',
+              gap: 8,
+            }}
+          >
             <View style={{ flex: 1, minHeight: 0, gap: 8 }}>
               <BigButton
                 icon="skip-previous"
@@ -609,7 +775,7 @@ export default function ListenScreen() {
                 bg={colors.cardAlt}
                 size={half}
                 disabled={index === 0}
-                onPress={once(ns.back)}
+                onPress={back}
               />
               <StartSwitch
                 fromStart={ns.fromStart}

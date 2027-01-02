@@ -17,7 +17,7 @@ import { NewSongsProvider, useNewSongs } from '../src/state/newSongs';
 import { PartyProvider } from '../src/state/party';
 import { dismissUndo, runUndo, useUndoInfo } from '../src/state/undo';
 import { FakeSpotify, settle, song, wait } from './sim';
-import { device, nav, resetDevice } from './stubs';
+import { AccessibilityInfo, device, nav, resetDevice } from './stubs';
 
 const mine = { ownerId: 'me', ownerName: 'Me', trackCount: 0 };
 const theirs = { id: 'src', name: 'Friday', ownerId: 'zoe', ownerName: 'zoe', trackCount: 6 };
@@ -99,6 +99,8 @@ const button = (name: string) =>
   ui.root.find(
     (n) =>
       (n.type as unknown) === 'Pressable' &&
+      // The panel for the song before has its own Copy and Skip.
+      !(/^(Copy|Skip) /.test(n.props.accessibilityLabel ?? '') && n.props.accessibilityLabel !== name) &&
       (n.props.accessibilityLabel === name || text(n) === name || text(n).startsWith(`Icon${name}`)),
   );
 async function tap(name: string, ms = 600) {
@@ -593,6 +595,120 @@ test('an undecided song can still be decided after going back, in the order of t
   assert.deepEqual(counted(), [2, 0]);
   await tap('End & add 2 songs');
   assert.deepEqual(ids('dst').slice(-2), ['n1', 'n2']);
+});
+
+/** The song that can still be decided at the top. */
+const previous = () => all().match(/Previous: (Song n\d)/)?.[1];
+
+test('a song that ends undecided can be decided at the top for 30 seconds', async () => {
+  phone();
+  AccessibilityInfo.said.length = 0;
+  await listen();
+  assert.equal(previous(), undefined);
+  await toTheEnd();
+  assert.equal(previous(), 'Song n1');
+  assert.equal(AccessibilityInfo.said.length, 1);
+  assert.match(AccessibilityInfo.said[0], /Song n1/);
+  const n = spotify.commands.length;
+  await tap('Copy Song n1');
+  assert.equal(previous(), undefined);
+  assert.deepEqual(counted(), [1, 0]);
+  assert.equal(ns.round!.index, 1);
+  assert.equal(spotify.now, 'n2');
+  assert.equal(spotify.commands.length, n, 'the song plays on untouched');
+  await toTheEnd();
+  await tap('Skip Song n2');
+  assert.deepEqual(counted(), [1, 1]);
+  await tap('End & add 1 song');
+  assert.deepEqual(ids('dst').slice(-1), ['n1']);
+  await show(StartScreen);
+  assert.deepEqual(
+    ns.found!.view.skipped.map((t) => t.id),
+    ['n2'],
+    'remembered as skipped',
+  );
+});
+
+test('the panel closes after 30 seconds, and the song stays undecided', async () => {
+  await listen();
+  await toTheEnd();
+  await wait(24_000);
+  assert.equal(previous(), 'Song n1');
+  await wait(6_000);
+  assert.equal(previous(), undefined);
+  assert.deepEqual(counted(), [0, 0]);
+  await tap('End without adding songs');
+  await show(StartScreen);
+  assert.match(all(), /5new songs to check/);
+});
+
+test('the panel stays for the same song when the current one is decided, and changes with a newer one', async () => {
+  await listen();
+  await toTheEnd();
+  await tap('Skip');
+  assert.equal(previous(), 'Song n1');
+  await tap('Copy');
+  assert.equal(previous(), 'Song n1');
+  assert.deepEqual(counted(), [1, 1]);
+  await tap('Copy Song n1');
+  assert.deepEqual(counted(), [2, 1]);
+  assert.deepEqual(
+    ns.open.map((d) => d.track.id),
+    ['n1', 'n2', 'n3'],
+  );
+  assert.equal(ns.round!.index, 3);
+  await toTheEnd();
+  assert.equal(previous(), 'Song n4');
+});
+
+test('another undecided song takes over the panel, with its own 30 seconds', async () => {
+  await listen();
+  await toTheEnd();
+  await toTheEnd();
+  assert.equal(previous(), 'Song n2');
+  await wait(24_000);
+  assert.equal(previous(), 'Song n2');
+  await wait(6_000);
+  assert.equal(previous(), undefined);
+});
+
+test('the panel closes with a late tap, going back, ending and leaving', async () => {
+  await listen();
+  await wait(6_500);
+  spotify.userSeeks(57_000);
+  while (ns.round!.index === 0) await wait(50);
+  await wait(300);
+  assert.equal(previous(), 'Song n1');
+  await tap('Skip');
+  assert.equal(previous(), undefined);
+  assert.deepEqual(counted(), [0, 1]);
+  assert.equal(ns.round!.index, 1);
+  await toTheEnd();
+  assert.equal(previous(), 'Song n2');
+  await tap('Skip');
+  await tap('Go back');
+  assert.equal(previous(), 'Song n2', 'not that song yet');
+  await tap('Go back');
+  assert.equal(previous(), undefined);
+  await toTheEnd();
+  assert.equal(previous(), 'Song n2');
+  await show(StartScreen);
+  await tap('Continue listening');
+  await show(ListenScreen);
+  assert.equal(previous(), undefined);
+});
+
+test('no panel for a song with a choice, or after the last song', async () => {
+  playlists.src = playlists.src.slice(0, 2);
+  await listen();
+  await tap('Copy');
+  await tap('Go back');
+  await toTheEnd();
+  assert.equal(ns.round!.index, 1);
+  assert.equal(previous(), undefined);
+  await toTheEnd();
+  assert.match(all(), /Song ended/);
+  assert.equal(previous(), undefined);
 });
 
 test('at the end of the last song nothing starts; going back and ending work', async () => {

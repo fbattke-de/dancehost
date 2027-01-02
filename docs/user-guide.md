@@ -158,19 +158,28 @@ A running party waits while you listen: go back to it and press play. What you s
 
 ## Find duplicate songs
 
-Tap **Duplicate songs** at the top of the Playlists tab to find recordings you have more than once, also from different albums. The app reads your own and collaborative playlists and sorts what it finds into three lists:
+Tap **Duplicate songs** at the top of the Playlists tab to find songs you have more than once: the same recording, also from different albums, and the same song by different artists. The app reads your own and collaborative playlists and sorts what it finds into three lists:
 
-- **Same playlist:** the same recording more than once inside one playlist. Tap a song, listen to the copies with **▶**, pick the one to keep and tap **Remove the other**. This changes your playlist in Spotify. Tags and tempo stay with the copy you keep. If the two are not the same, tap **Not the same song**.
-- **Across playlists:** recordings that are in several playlists, which is often intended. Tap a song to take it out of a single playlist.
-- **Not sure:** the length or the artist name differs a little. Listen, then tap **Same song** or **Different**. The app remembers your answer on this device.
+- **Same playlist:** the same song more than once inside one playlist. For the same recording, tap it, listen to the copies with **▶**, pick the one to keep and tap **Remove the other**. This changes your playlist in Spotify. Tags and tempo stay with the copy you keep. If the two are not the same, tap **Not the same song**.
+- **Across playlists:** songs that are in several playlists, which is often intended. Tap a song to take it out of a single playlist.
+- **Not sure:** the length, the artist name or the title differs a little, such as “Stompin' at the Savoy” and “Stomping at the Savoy”. Listen, then tap **Same song** or **Different**. The app remembers your answer on this device.
 
-Spotify doesn't give apps the sound of a song, so the app compares the recording code, and the title, main artist and length. **Same title and length** in yellow means the codes differ: listen before you remove one, because bands sometimes recorded a song twice. Copies with a differently spelled title can be missed. Songs that are greyed out in Spotify are not checked.
+**Multiple versions** (violet) is the same song by different artists, whatever the length. The first two lists show them next to the same recordings; tap **Same recording** or **Multiple versions** behind “Show:” to hide or show one kind. Tap a song to listen and decide:
+
+- **Keep all and don't show again:** the song comes back only when another version of it is added to a playlist. **Show hidden** lists the songs you kept, and there you can change your mind.
+- **Remove:** untick the versions you don't want. This changes your playlist in Spotify. Under Across playlists, there is a row for each version and playlist. The versions you keep are not shown again.
+- **The unticked one is a different song:** for two songs that only share the title. It stays in your playlists and is not compared with the others again.
+
+Live recordings, takes and instrumentals are kept apart from the normal version. Every answer and removal can be undone for a few seconds. A song you started with **▶** after tapping a finding stops once you decide.
+
+Spotify doesn't give apps the sound of a song, so the app compares the recording code, and the title, main artist and length. **Same title and length** in yellow means the codes differ: listen before you remove one, because bands sometimes recorded a song twice. Copies with a very different title can be missed. Songs that are greyed out in Spotify are not checked.
 
 **Playlists…** leaves playlists out of the check, for example parties you saved to Spotify. **Check again** reads all playlists again.
 
 <p>
-<img src="guide-images/13.webp" alt="Duplicate songs, list Same playlist: two recordings that are twice in All Lindy" width="240">
+<img src="guide-images/13.webp" alt="Duplicate songs: the same recording and multiple versions in one playlist" width="240">
 <img src="guide-images/14.webp" alt="Choosing which copy of Jersey Bounce to keep, with Remove the other and Not the same song" width="240">
+<img src="guide-images/15.webp" alt="Three versions of a song: one is unticked to remove it" width="240">
 </p>
 
 <a id="rules"></a>
@@ -195,9 +204,9 @@ A mix says where auto-picked songs come from. Add playlists and give each a shar
 - The mix list shows each filter, such as “Lindy Mid 70% (tagged medium)”. **Remove filter** on the filter screen takes it away.
 
 <p>
-<img src="guide-images/15.webp" alt="Rules tab with four mixes, each with its playlists, shares and filters" width="240">
-<img src="guide-images/16.webp" alt="Mix editor with three playlists at 80, 15 and 5 percent, and a 130 to 160 bpm filter on Lindy Mid" width="240">
-<img src="guide-images/17.webp" alt="Expression filter: (easy OR blues) AND NOT hard AND BPM < 140, with the orange cursor at the end and the buttons for tags, AND, OR, NOT, brackets and bpm" width="240">
+<img src="guide-images/16.webp" alt="Rules tab with four mixes, each with its playlists, shares and filters" width="240">
+<img src="guide-images/17.webp" alt="Mix editor with three playlists at 80, 15 and 5 percent, and a 130 to 160 bpm filter on Lindy Mid" width="240">
+<img src="guide-images/18.webp" alt="Expression filter: (easy OR blues) AND NOT hard AND BPM < 140, with the orange cursor at the end and the buttons for tags, AND, OR, NOT, brackets and bpm" width="240">
 </p>
 
 <a id="structure"></a>
@@ -217,7 +226,7 @@ Mixes, structures and blends are saved on your phone and can be reused for any p
 **Long-press** an item for **Rename**, **Duplicate**, **Where used** (for example “used in blend Evening”) and **Delete**. Before deleting, the app tells you where the item is used; those steps or keyframes are removed with it.
 
 <p>
-<img src="guide-images/18.webp" alt="Structure with two steps: 2 songs from Lindy social, then 1 song from Blues set" width="240">
+<img src="guide-images/19.webp" alt="Structure with two steps: 2 songs from Lindy social, then 1 song from Blues set" width="240">
 </p>
 
 <a id="blend"></a>
@@ -237,8 +246,8 @@ A blend moves from one structure (or mix) to another over the party's play time.
 - In a **plan**, **Fit to play time** (on by default) stretches the keyframes so the last one falls at the plan's end: a 2-hour plan with the blend above holds Early until 1:20 and is Late at 2:00. Turn it off to keep the keyframes at their own times. Changing it, or the play time, only affects new songs; use Regenerate from here to re-pick the rest.
 
 <p>
-<img src="guide-images/19.webp" alt="Blend editor: chart from Warm-up hour to Social night to Wind down, and the keyframes" width="240">
-<img src="guide-images/20.webp" alt="Add keyframe: the play time, and the structures and mixes to choose from" width="240">
+<img src="guide-images/20.webp" alt="Blend editor: chart from Warm-up hour to Social night to Wind down, and the keyframes" width="240">
+<img src="guide-images/21.webp" alt="Add keyframe: the play time, and the structures and mixes to choose from" width="240">
 </p>
 
 <a id="party"></a>
@@ -362,14 +371,14 @@ Without internet, the app can't read Spotify's queue. It then goes by its own li
 Tap **End** at the top, choose how many more songs to play (3 by default) and tap **End after 3 more songs**. A banner shows how many songs and minutes are left, and you can cancel it at any time. In the song list, a yellow **End of Party** bar follows the last song that will play. If that song hasn't been picked yet, the bar appears as soon as it is. If you leave the party screen, go to **Parties** and tap **Continue** at the top to come back.
 
 <p>
-<img src="guide-images/21.webp" alt="New party with Prefer recently added songs switched on: added in the last 15 days, 30% of the picks" width="240">
-<img src="guide-images/22.webp" alt="New party with Avoid songs from other parties switched on: two parties chosen, 91 different songs avoided, 212 others in the blend" width="240">
-<img src="guide-images/23.webp" alt="Avoid songs from: the list of parties with tick boxes, two of them ticked, and the button Avoid 2 parties" width="240">
-<img src="guide-images/24.webp" alt="Party list after the mix ran out of other songs: some auto songs are marked PLAYED BEFORE, and a yellow message says why" width="240">
-<img src="guide-images/25.webp" alt="Party list with Song details set to Detailed: songs show their tags, auto songs their mix and playlist, new songs are marked NEW, and a spread song is marked MANUAL and has the ↕ button" width="240">
-<img src="guide-images/26.webp" alt="Where should it go: the auto songs with their start times, and Put it here between them" width="240">
-<img src="guide-images/27.webp" alt="After replacing an auto song: the bar Song replaced with Undo above the player" width="240">
-<img src="guide-images/28.webp" alt="End party: a yellow End of Party bar in the list, and a banner with the songs and minutes left" width="240">
+<img src="guide-images/22.webp" alt="New party with Prefer recently added songs switched on: added in the last 15 days, 30% of the picks" width="240">
+<img src="guide-images/23.webp" alt="New party with Avoid songs from other parties switched on: two parties chosen, 91 different songs avoided, 212 others in the blend" width="240">
+<img src="guide-images/24.webp" alt="Avoid songs from: the list of parties with tick boxes, two of them ticked, and the button Avoid 2 parties" width="240">
+<img src="guide-images/25.webp" alt="Party list after the mix ran out of other songs: some auto songs are marked PLAYED BEFORE, and a yellow message says why" width="240">
+<img src="guide-images/26.webp" alt="Party list with Song details set to Detailed: songs show their tags, auto songs their mix and playlist, new songs are marked NEW, and a spread song is marked MANUAL and has the ↕ button" width="240">
+<img src="guide-images/27.webp" alt="Where should it go: the auto songs with their start times, and Put it here between them" width="240">
+<img src="guide-images/28.webp" alt="After replacing an auto song: the bar Song replaced with Undo above the player" width="240">
+<img src="guide-images/29.webp" alt="End party: a yellow End of Party bar in the list, and a banner with the songs and minutes left" width="240">
 </p>
 
 <a id="add"></a>
@@ -388,10 +397,10 @@ Tap **Add songs** under the manual list. New songs go to the end of the manual p
 - An `in party` label marks songs that are already in the list. You can still add them. If the song is coming up as an auto song, another song from the same mix takes that auto spot, so it doesn't play twice. A song that has already played, or that you added before, plays again.
 
 <p>
-<img src="guide-images/29.webp" alt="Searching all of Spotify for ella, with add buttons and the label In party" width="240">
-<img src="guide-images/30.webp" alt="Song picker inside a playlist: three songs ticked, numbered in the order they will be added" width="240">
-<img src="guide-images/31.webp" alt="Searching my playlists for mood: three songs with tempo, tags and playlists, and a playlist with that word in its name" width="240">
-<img src="guide-images/32.webp" alt="Searching without internet: a note, and the songs found in my playlists" width="240">
+<img src="guide-images/30.webp" alt="Searching all of Spotify for ella, with add buttons and the label In party" width="240">
+<img src="guide-images/31.webp" alt="Song picker inside a playlist: three songs ticked, numbered in the order they will be added" width="240">
+<img src="guide-images/32.webp" alt="Searching my playlists for mood: three songs with tempo, tags and playlists, and a playlist with that word in its name" width="240">
+<img src="guide-images/33.webp" alt="Searching without internet: a note, and the songs found in my playlists" width="240">
 </p>
 
 <a id="auto"></a>
@@ -409,8 +418,8 @@ Each auto song has quick buttons; tap the song itself for more options.
 - **Spread manual songs** (marked MANUAL) stay where they are when auto songs are replaced or regenerated. ⤒ moves one back to the end of the manual list, and × removes it together with its spot, so nothing takes its place. Starting a party from a plan or saving the plan keeps them where they are.
 
 <p>
-<img src="guide-images/33.webp" alt="Menu of an auto song: tags, Move to manual, Replace this song, Choose from the mix, Regenerate from here and Play now" width="240">
-<img src="guide-images/34.webp" alt="Choosing a song for a spot: search, Fits the mix or Whole playlists, and grey songs that are already in the party" width="240">
+<img src="guide-images/34.webp" alt="Menu of an auto song: tags, Move to manual, Replace this song, Choose from the mix, Regenerate from here and Play now" width="240">
+<img src="guide-images/35.webp" alt="Choosing a song for a spot: search, Fits the mix or Whole playlists, and grey songs that are already in the party" width="240">
 </p>
 
 <a id="save"></a>
@@ -427,7 +436,7 @@ Tap **Save** at the top of the party to create a new Spotify playlist of what wa
 - The name comes from a template you set in **Settings**, which can include a date placeholder. You can still change the name when you save.
 
 <p>
-<img src="guide-images/35.webp" alt="Save screen: 12 songs saved, 2 under 20 seconds, 20 never played" width="240">
+<img src="guide-images/36.webp" alt="Save screen: 12 songs saved, 2 under 20 seconds, 20 never played" width="240">
 </p>
 
 <a id="plan"></a>
@@ -458,9 +467,9 @@ In the party list, plans show “Plan” with their play time.
 **Delete a plan or party:** tap its name at the top of the party screen and choose **Delete this plan** (or **Delete this party**), or long-press it on the Parties tab and choose **Delete**. The app asks first. A playlist already saved to Spotify stays there.
 
 <p>
-<img src="guide-images/36.webp" alt="New plan: name, play time in h:mm with buttons, the blend, structure or mix for the auto songs, and Prefer recently added songs" width="240">
-<img src="guide-images/37.webp" alt="A plan with its play time, the blend stretched to 1:30, the song being listened to, and the save, refill and start buttons" width="240">
-<img src="guide-images/38.webp" alt="Saving all 28 songs of the plan as a private playlist" width="240">
+<img src="guide-images/37.webp" alt="New plan: name, play time in h:mm with buttons, the blend, structure or mix for the auto songs, and Prefer recently added songs" width="240">
+<img src="guide-images/38.webp" alt="A plan with its play time, the blend stretched to 1:30, the song being listened to, and the save, refill and start buttons" width="240">
+<img src="guide-images/39.webp" alt="Saving all 28 songs of the plan as a private playlist" width="240">
 </p>
 
 <a id="overview"></a>
@@ -497,10 +506,10 @@ Tap **What to check** at the end of the Check page to switch checks on or off. T
 Each plan and party keeps its own choices. A new plan starts with your last ones, except the two bpm limits, which are worked out again from its own songs.
 
 <p>
-<img src="guide-images/39.webp" alt="Overview of a plan, Tempo: bars for the songs over the play time, and the selected song at the bottom" width="240">
-<img src="guide-images/40.webp" alt="Overview, Tags: a row per tag with blocks over the play time, and the longest time without each tag" width="240">
-<img src="guide-images/41.webp" alt="Overview, Check: a list of what stands out in the plan" width="240">
-<img src="guide-images/42.webp" alt="What to check: nine checks with switches and limits" width="240">
+<img src="guide-images/40.webp" alt="Overview of a plan, Tempo: bars for the songs over the play time, and the selected song at the bottom" width="240">
+<img src="guide-images/41.webp" alt="Overview, Tags: a row per tag with blocks over the play time, and the longest time without each tag" width="240">
+<img src="guide-images/42.webp" alt="Overview, Check: a list of what stands out in the plan" width="240">
+<img src="guide-images/43.webp" alt="What to check: nine checks with switches and limits" width="240">
 </p>
 
 <a id="bpm"></a>
@@ -525,9 +534,9 @@ Turn on **Try to get song BPM from online sources** in Settings to see an estima
 - **Tap through:** on the playlist screen, tap **▶ Start with the first song** to go through the list song by song, each playing from 25 %. **Use … & next** or **✓ Confirm … & next** saves and moves on, **Skip** goes on without saving, **Stop** ends it. If a song can't be played, a message says why; tap **Try again** once Spotify is open. Tags you tap at the top are saved right away; if you only set tags, **Next ⏭** moves on. After **Find new songs**, the same screen opens for the songs you just added, with the filter **Just added**.
 
 <p>
-<img src="guide-images/43.webp" alt="Tap through: song 1 of 31 with its tags, Confirm and next, the tap pad at 129 bpm, Skip, and Use and next" width="240">
-<img src="guide-images/44.webp" alt="Menu of the song playing in a party: its tags and the tap pad at 130 bpm with half, double, Reset taps and Use" width="240">
-<img src="guide-images/45.webp" alt="Tempo panel for one song of a playlist: From 25%, Confirm 128 and the tap pad" width="240">
+<img src="guide-images/44.webp" alt="Tap through: song 1 of 31 with its tags, Confirm and next, the tap pad at 129 bpm, Skip, and Use and next" width="240">
+<img src="guide-images/45.webp" alt="Menu of the song playing in a party: its tags and the tap pad at 130 bpm with half, double, Reset taps and Use" width="240">
+<img src="guide-images/46.webp" alt="Tempo panel for one song of a playlist: From 25%, Confirm 128 and the tap pad" width="240">
 </p>
 
 <a id="settings"></a>
@@ -553,9 +562,9 @@ Everything on the **Settings** tab is stored on this device.
 The app version is shown at the bottom of Settings and on the login page.
 
 <p>
-<img src="guide-images/46.webp" alt="Settings, top: backup playlist, songs planned ahead, artist spacing, queue next song early, keep the screen on, playlist name" width="240">
-<img src="guide-images/47.webp" alt="Settings, middle: song details, song tags, song tempo and backup" width="240">
-<img src="guide-images/48.webp" alt="Settings, bottom: export and import, tempos, read the docs, account and version" width="240">
+<img src="guide-images/47.webp" alt="Settings, top: backup playlist, songs planned ahead, artist spacing, queue next song early, keep the screen on, playlist name" width="240">
+<img src="guide-images/48.webp" alt="Settings, middle: song details, song tags, song tempo and backup" width="240">
+<img src="guide-images/49.webp" alt="Settings, bottom: export and import, tempos, read the docs, account and version" width="240">
 </p>
 
 <a id="backup"></a>

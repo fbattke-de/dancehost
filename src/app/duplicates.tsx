@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FlatList, Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { Sheet } from '../components/Sheet';
 import { Banner, Button, Chip, colors, confirm, Loading, notify, styles } from '../components/ui';
-import { copiesIn, type Recording, type UnsurePair, type Version } from '../engine/duplicates';
+import { copiesIn, type Recording, type UnsurePair, type Version, type VersionGroup } from '../engine/duplicates';
+import { useBpm } from '../lib/bpm';
 import { formatMs } from '../lib/format';
 import { useData } from '../state/data';
 import { useDuplicates } from '../state/duplicates';
@@ -13,18 +14,19 @@ type Tab = 'inside' | 'across' | 'unsure';
 type Row =
   | { kind: 'title'; key: string; text: string }
   | { kind: 'recording'; key: string; recording: Recording; playlistId?: string }
+  | { kind: 'versions'; key: string; group: VersionGroup; playlistId?: string }
   | { kind: 'unsure'; key: string; pair: UnsurePair };
 /** The song being cleaned up; playlistId: inside this playlist, otherwise across playlists. */
-type Open = { recording: Recording; playlistId?: string };
+type Open = { playlistId?: string } & ({ recording: Recording } | { group: VersionGroup });
 
 const HINT: Record<Tab, string> = {
-  inside: 'The same recording more than once inside one playlist. Tap a song to clean it up.',
-  across: 'Recordings that are in several playlists. That is often intended.',
+  inside: 'The same song more than once inside one playlist. Tap it to clean it up.',
+  across: 'Songs that are in several playlists. That is often intended.',
   unsure: 'These could be the same recording, or another take. Listen to compare, then answer.',
 };
 const NONE: Record<Tab, string> = {
-  inside: 'No playlist has the same recording twice.',
-  across: 'No recording is in more than one playlist.',
+  inside: 'No playlist has the same song twice.',
+  across: 'No song is in more than one playlist.',
   unsure: 'Nothing to decide.',
 };
 const WHY: Record<Recording['by'], string> = {
@@ -84,20 +86,52 @@ function Copy({
   );
 }
 
-function SongHead({ recording, note, color }: { recording: Recording; note: string; color: string }) {
-  const { track } = recording.versions[0];
+function SongHead({ name, text, note, color }: { name: string; text: string; note: string; color: string }) {
   return (
     <View style={[styles.row, { marginBottom: 4 }]}>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={[styles.text, { fontWeight: '600' }]}>{track.name}</Text>
+        <Text style={[styles.text, { fontWeight: '600' }]}>{name}</Text>
         <Text numberOfLines={1} style={styles.muted}>
-          {track.artists.join(', ')}
+          {text}
         </Text>
       </View>
       <Text style={[styles.muted, { color, fontWeight: '600' }]}>{note}</Text>
     </View>
   );
 }
+
+/** One version of a song: who plays it, its length and tempo. */
+function VersionRow({
+  version,
+  detail,
+  listen,
+  children,
+}: {
+  version: Version;
+  detail?: string;
+  listen?: Listen;
+  children?: React.ReactNode;
+}) {
+  const { settings } = useData();
+  const bpm = useBpm(version.track, settings.showBpm !== false);
+  return (
+    <Copy
+      version={version}
+      title={version.track.artists.join(', ')}
+      detail={[...(bpm ? [`${bpm} bpm`] : []), ...(detail ? [detail] : [])].join(' · ')}
+      listen={listen}
+    >
+      {children}
+    </Copy>
+  );
+}
+
+/** The track of a recording that is in this playlist. */
+const copyIn = (r: Recording, playlistId?: string) =>
+  r.versions.find((v) => playlistId && v.playlistIds.includes(playlistId)) ?? r.versions[0];
+
+const artistsOf = (r: Recording) => r.versions[0].track.artists.join(', ');
+const count = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
 export default function DuplicatesScreen() {
   const data = useData();
@@ -106,11 +140,21 @@ export default function DuplicatesScreen() {
   const [tab, setTab] = useState<Tab>('inside');
   const [open, setShown] = useState<Open | null>(null);
   /** Opens or closes the sheet of a song. A message about another song goes. */
+  const openedAt = useRef(0);
   const setOpen = (o: Open | null) => {
     listen.clearError();
+    openedAt.current = Date.now();
     setShown(o);
   };
+  /** The user decided in the sheet: a song started there to compare stops. */
+  const decided = () => {
+    void listen.stopSince(openedAt.current);
+    setOpen(null);
+  };
   const [choosing, setChoosing] = useState(false);
+  const [showSame, setShowSame] = useState(true);
+  const [showVersions, setShowVersions] = useState(true);
+  const [showHidden, setShowHidden] = useState(false);
   const { found, progress } = dup;
 
   // The first time since the app started: check right away, once the playlists are known.
@@ -123,38 +167,105 @@ export default function DuplicatesScreen() {
   const names = (v: Version) => [...new Set(v.playlistIds)].map(data.playlistName).join(', ');
   const times = (n: number) => (n === 2 ? 'twice' : `${n} times`);
 
+  // Both kinds of findings of this tab: the same recording, and versions by different artists.
+  const same: { recording: Recording; playlistId?: string }[] =
+    !found || tab === 'unsure'
+      ? []
+      : tab === 'inside'
+        ? found.inside
+        : found.across.map((recording) => ({ recording }));
+  const allVersions: { group: VersionGroup; playlistId?: string }[] =
+    !found || tab === 'unsure'
+      ? []
+      : tab === 'inside'
+        ? found.insideVersions
+        : found.acrossVersions.map((group) => ({ group }));
+  const versions = allVersions.filter((v) => !v.group.kept);
+  const hidden = allVersions.filter((v) => v.group.kept);
+  const hiddenSongs = new Set(hidden.map((v) => v.group.key)).size;
+  const counts = {
+    inside: found ? found.inside.length + found.insideVersions.filter((v) => !v.group.kept).length : 0,
+    across: found ? found.across.length + found.acrossVersions.filter((g) => !g.kept).length : 0,
+    unsure: found ? found.unsure.length : 0,
+  };
+
   const rows: Row[] = [];
+  const sameRow = ({ recording, playlistId }: (typeof same)[number]): Row => ({
+    kind: 'recording',
+    key: `${playlistId ?? ''}:${recording.key}`,
+    recording,
+    playlistId,
+  });
+  const versionsRow = ({ group, playlistId }: (typeof allVersions)[number]): Row => ({
+    kind: 'versions',
+    key: `${playlistId ?? ''}:${group.key}`,
+    group,
+    playlistId,
+  });
+  if (showVersions && showHidden && hidden.length) {
+    rows.push({ kind: 'title', key: 'hidden', text: `Hidden · ${hidden.length}` });
+    rows.push(...hidden.map(versionsRow));
+  }
+  const findings = [
+    ...(showSame
+      ? same.map((x) => ({ playlistId: x.playlistId, name: x.recording.versions[0].track.name, row: sameRow(x) }))
+      : []),
+    ...(showVersions
+      ? versions.map((x) => ({ playlistId: x.playlistId, name: x.group.name, row: versionsRow(x) }))
+      : []),
+  ];
   if (found && tab === 'inside') {
-    const ids = [...new Set(found.inside.map((i) => i.playlistId))];
+    // In the order of the check, whichever kind a playlist has.
+    const place = (id: string) => dup.candidates.findIndex((p) => p.id === id);
+    const ids = [...new Set(findings.map((f) => f.playlistId!))].sort((x, y) => place(x) - place(y));
     for (const id of ids) {
-      const list = found.inside.filter((i) => i.playlistId === id);
+      const list = findings.filter((f) => f.playlistId === id);
       rows.push({ kind: 'title', key: id, text: `${data.playlistName(id)} · ${list.length}` });
-      for (const { recording } of list)
-        rows.push({ kind: 'recording', key: `${id}:${recording.key}`, recording, playlistId: id });
+      rows.push(...list.map((f) => f.row));
     }
-  } else if (found && tab === 'across')
-    for (const recording of found.across) rows.push({ kind: 'recording', key: recording.key, recording });
-  else if (found) for (const pair of found.unsure) rows.push({ kind: 'unsure', key: pair.key, pair });
+  } else if (found && tab === 'across') {
+    findings.sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: 'base' }));
+    if (rows.length && findings.length)
+      rows.push({ kind: 'title', key: 'shown', text: `Not hidden · ${findings.length}` });
+    rows.push(...findings.map((f) => f.row));
+  } else if (found) for (const pair of found.unsure) rows.push({ kind: 'unsure', key: pair.key, pair });
+
+  /** Why nothing is listed although the tab has findings. */
+  const empty =
+    findings.length || tab === 'unsure' || !counts[tab]
+      ? null
+      : !showSame && !showVersions
+        ? 'Nothing is shown. Turn on “Same recording” or “Multiple versions”.'
+        : showSame
+          ? 'No song with the same recording here. Turn on “Multiple versions” to see the rest.'
+          : 'No song with multiple versions here. Turn on “Same recording” to see the rest.';
 
   const renderRow = ({ item }: { item: Row }) => {
     if (item.kind === 'title') return <Text style={styles.sectionTitle}>{item.text}</Text>;
     if (item.kind === 'unsure') {
       const { a, b, why, diffMs } = item.pair;
-      const artists = (r: Recording) => r.versions[0].track.artists.join(', ');
+      const { track } = a.versions[0];
       return (
         <View style={styles.card}>
           <SongHead
-            recording={a}
-            note={why === 'artist' ? 'Artist differs' : `${Math.round(diffMs / 1000)} s apart`}
+            name={track.name}
+            text={artistsOf(a)}
+            note={
+              why === 'artist'
+                ? 'Artist differs'
+                : why === 'title'
+                  ? 'Title differs'
+                  : `${Math.round(diffMs / 1000)} s apart`
+            }
             color={colors.warn}
           />
           {[a, b].map((r) => (
             <Copy
               key={r.key}
               version={r.versions[0]}
-              title={why === 'artist' ? artists(r) : undefined}
+              title={why === 'artist' ? artistsOf(r) : why === 'title' ? r.versions[0].track.name : undefined}
               detail={[
-                ...(why === 'artist' && r.versions[0].track.album ? [r.versions[0].track.album] : []),
+                ...(why !== 'length' && r.versions[0].track.album ? [r.versions[0].track.album] : []),
                 [...new Set(r.versions.map(names))].join(', '),
               ].join(' · ')}
               listen={listen}
@@ -179,6 +290,37 @@ export default function DuplicatesScreen() {
         </View>
       );
     }
+    if (item.kind === 'versions') {
+      const { group, playlistId } = item;
+      return (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setOpen({ group, playlistId })}
+          style={({ pressed }) => [styles.card, { gap: 0, opacity: pressed ? 0.7 : 1 }]}
+        >
+          <SongHead
+            name={group.name}
+            text={[
+              `${group.artists} artists`,
+              ...(group.kept && playlistId ? [`in ${data.playlistName(playlistId)}`] : []),
+            ].join(' · ')}
+            note={group.kept ? 'All kept' : 'Multiple versions'}
+            color={group.kept ? colors.muted : colors.auto}
+          />
+          {group.recordings.map((r) => (
+            <VersionRow
+              key={r.key}
+              version={copyIn(r, playlistId)}
+              detail={
+                playlistId
+                  ? undefined
+                  : [...new Set(r.versions.flatMap((v) => v.playlistIds))].map(data.playlistName).join(', ')
+              }
+            />
+          ))}
+        </Pressable>
+      );
+    }
     const { recording, playlistId } = item;
     const shown = playlistId
       ? recording.versions.filter((v) => v.playlistIds.includes(playlistId))
@@ -190,7 +332,8 @@ export default function DuplicatesScreen() {
         style={({ pressed }) => [styles.card, { gap: 0, opacity: pressed ? 0.7 : 1 }]}
       >
         <SongHead
-          recording={recording}
+          name={recording.versions[0].track.name}
+          text={artistsOf(recording)}
           note={WHY[recording.by]}
           color={recording.by === 'title' ? colors.warn : colors.ok}
         />
@@ -264,15 +407,40 @@ export default function DuplicatesScreen() {
                       ['unsure', 'Not sure'],
                     ] as const
                   ).map(([k, label]) => (
-                    <Chip
-                      key={k}
-                      label={`${label} ${found[k].length}`}
-                      selected={tab === k}
-                      onPress={() => setTab(k)}
-                    />
+                    <Chip key={k} label={`${label} ${counts[k]}`} selected={tab === k} onPress={() => setTab(k)} />
                   ))}
                 </View>
-                <Text style={styles.muted}>{rows.length ? HINT[tab] : NONE[tab]}</Text>
+                <Text style={styles.muted}>
+                  {counts[tab] ? HINT[tab] : hiddenSongs ? 'Nothing left to decide.' : NONE[tab]}
+                </Text>
+                {tab !== 'unsure' && (counts[tab] || hiddenSongs) ? (
+                  <View style={styles.wrap}>
+                    <Text style={[styles.muted, { alignSelf: 'center' }]}>Show:</Text>
+                    <Chip
+                      label={`${showSame ? '✓ ' : ''}Same recording ${same.length}`}
+                      selected={showSame}
+                      color={colors.ok}
+                      onPress={() => setShowSame((v) => !v)}
+                    />
+                    <Chip
+                      label={`${showVersions ? '✓ ' : ''}Multiple versions ${versions.length}`}
+                      selected={showVersions}
+                      color={colors.auto}
+                      onPress={() => setShowVersions((v) => !v)}
+                    />
+                  </View>
+                ) : null}
+                {hiddenSongs && showVersions ? (
+                  <View style={[styles.row, { flexWrap: 'wrap' }]}>
+                    <Text style={styles.muted}>{count(hiddenSongs, 'song')} hidden because you kept all versions</Text>
+                    <Pressable accessibilityRole="button" hitSlop={10} onPress={() => setShowHidden((v) => !v)}>
+                      <Text style={[styles.muted, { color: colors.accent, fontWeight: '600' }]}>
+                        {showHidden ? 'Hide again' : 'Show hidden'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+                {empty ? <Text style={styles.muted}>{empty}</Text> : null}
               </>
             ) : null}
           </View>
@@ -282,17 +450,25 @@ export default function DuplicatesScreen() {
       <UndoBar />
 
       <Sheet scroll={false} visible={!!open} onClose={() => setOpen(null)}>
-        {open?.playlistId ? (
+        {!open ? null : 'group' in open ? (
+          <Versions
+            key={`${open.playlistId ?? ''}:${open.group.key}`}
+            group={open.group}
+            playlistId={open.playlistId}
+            listen={listen}
+            onDecided={decided}
+          />
+        ) : open.playlistId ? (
           <CleanUp
             key={`${open.playlistId}:${open.recording.key}`}
             recording={open.recording}
             playlistId={open.playlistId}
             listen={listen}
-            onClose={() => setOpen(null)}
+            onDecided={decided}
           />
-        ) : open ? (
-          <AcrossPlaylists recording={open.recording} listen={listen} onClose={() => setOpen(null)} />
-        ) : null}
+        ) : (
+          <AcrossPlaylists recording={open.recording} listen={listen} onDecided={decided} />
+        )}
       </Sheet>
 
       <Sheet
@@ -336,7 +512,7 @@ export default function DuplicatesScreen() {
 }
 
 /** Runs a removal; a failure is shown and leaves the sheet open. */
-function useRemoval(onClose: () => void) {
+function useRemoval(onDecided: () => void) {
   const [busy, setBusy] = useState(false);
   return {
     busy,
@@ -344,7 +520,7 @@ function useRemoval(onClose: () => void) {
       setBusy(true);
       try {
         await job();
-        onClose();
+        onDecided();
       } catch (e) {
         notify('Could not clean up', e instanceof Error ? e.message : String(e));
       } finally {
@@ -354,33 +530,34 @@ function useRemoval(onClose: () => void) {
   };
 }
 
-function SheetHead({ recording, text }: { recording: Recording; text: string }) {
-  const { track } = recording.versions[0];
+function SheetHead({ name, text }: { name: string; text: string }) {
   return (
     <View style={{ marginBottom: 10 }}>
-      <Text style={styles.title}>{track.name}</Text>
-      <Text style={styles.muted}>
-        {track.artists.join(', ')} · {text}
-      </Text>
+      <Text style={styles.title}>{name}</Text>
+      <Text style={styles.muted}>{text}</Text>
     </View>
   );
 }
+
+const Keep = () => (
+  <Text style={[styles.muted, { fontSize: 11, fontWeight: '700', letterSpacing: 1.2, marginBottom: 6 }]}>KEEP</Text>
+);
 
 /** Twice or more in one playlist: pick the copy to keep. */
 function CleanUp({
   recording,
   playlistId,
   listen,
-  onClose,
+  onDecided,
 }: {
   recording: Recording;
   playlistId: string;
   listen: Listen;
-  onClose: () => void;
+  onDecided: () => void;
 }) {
   const data = useData();
   const dup = useDuplicates();
-  const { busy, run } = useRemoval(onClose);
+  const { busy, run } = useRemoval(onDecided);
   const here = recording.versions.filter((v) => v.playlistIds.includes(playlistId));
   const playlists = (v: Version) => new Set(v.playlistIds).size;
   // Suggested: the copy that is in the most playlists.
@@ -391,16 +568,17 @@ function CleanUp({
   const copies = copiesIn(recording, playlistId);
   return (
     <>
-      <SheetHead recording={recording} text={`${copies === 2 ? 'twice' : `${copies} times`} in ${name}`} />
+      <SheetHead
+        name={recording.versions[0].track.name}
+        text={`${artistsOf(recording)} · ${copies === 2 ? 'twice' : `${copies} times`} in ${name}`}
+      />
       {listen.error ? (
         <View style={{ marginBottom: 10 }}>
           <Banner text={listen.error} color={colors.danger} onClose={listen.clearError} />
         </View>
       ) : null}
       <ScrollView style={{ flexShrink: 1 }}>
-        <Text style={[styles.muted, { fontSize: 11, fontWeight: '700', letterSpacing: 1.2, marginBottom: 6 }]}>
-          KEEP
-        </Text>
+        <Keep />
         {here.map((v) => {
           const n = v.playlistIds.filter((id) => id === playlistId).length;
           const on = v === keep;
@@ -447,7 +625,7 @@ function CleanUp({
             disabled={busy}
             onPress={() => {
               dup.answer([keep], others, 'different');
-              onClose();
+              onDecided();
             }}
           />
         ) : null}
@@ -461,20 +639,22 @@ function CleanUp({
 function AcrossPlaylists({
   recording,
   listen,
-  onClose,
+  onDecided,
 }: {
   recording: Recording;
   listen: Listen;
-  onClose: () => void;
+  onDecided: () => void;
 }) {
   const data = useData();
   const dup = useDuplicates();
-  const { busy, run } = useRemoval(onClose);
+  const { busy, run } = useRemoval(onDecided);
   const rows = recording.versions.flatMap((v) => [...new Set(v.playlistIds)].map((id) => ({ v, id })));
-  const count = new Set(rows.map((r) => r.id)).size;
   return (
     <>
-      <SheetHead recording={recording} text={`in ${count} playlists`} />
+      <SheetHead
+        name={recording.versions[0].track.name}
+        text={`${artistsOf(recording)} · in ${new Set(rows.map((r) => r.id)).size} playlists`}
+      />
       {listen.error ? (
         <View style={{ marginBottom: 10 }}>
           <Banner text={listen.error} color={colors.danger} onClose={listen.clearError} />
@@ -506,6 +686,139 @@ function AcrossPlaylists({
           </Copy>
         ))}
       </ScrollView>
+    </>
+  );
+}
+
+/** One song by different artists: keep all versions, take some out, or say that one is another song. */
+function Versions({
+  group,
+  playlistId,
+  listen,
+  onDecided,
+}: {
+  group: VersionGroup;
+  /** Inside this playlist; otherwise there is a row for each version and playlist. */
+  playlistId?: string;
+  listen: Listen;
+  onDecided: () => void;
+}) {
+  const data = useData();
+  const dup = useDuplicates();
+  const { busy, run } = useRemoval(onDecided);
+  const { recordings } = group;
+  const rows = recordings.flatMap((recording) =>
+    (playlistId ? [playlistId] : [...new Set(recording.versions.flatMap((v) => v.playlistIds))]).map((id) => ({
+      key: `${id}:${recording.key}`,
+      id,
+      recording,
+    })),
+  );
+  const [unticked, setUnticked] = useState<string[]>([]);
+  const out = rows.filter((r) => unticked.includes(r.key));
+  const removals = [...new Set(out.map((r) => r.id))].map((id) => ({
+    playlistId: id,
+    versions: out.flatMap((r) => (r.id === id ? r.recording.versions.filter((v) => v.playlistIds.includes(id)) : [])),
+  }));
+  const kept = recordings.filter((r) => rows.some((x) => x.recording === r && !out.includes(x)));
+  const different = recordings.filter((r) => out.some((x) => x.recording === r));
+  const all = recordings.length;
+  const where = (ids: number) =>
+    ids === 1 ? `from ${data.playlistName(removals[0].playlistId)}` : `from ${ids} playlists`;
+  const removeTitle = `Remove ${kept.length ? '' : 'all '}${count(out.length, 'song')} ${where(removals.length)}`;
+
+  const remove = async () => {
+    if (!kept.length) {
+      const ok = await confirm(
+        'Remove all versions',
+        `No version of “${group.name}” is ticked. ${removeTitle}? This changes your playlist${removals.length === 1 ? '' : 's'} in Spotify.`,
+        'Remove all',
+      );
+      if (!ok) return;
+    }
+    await run(async () => {
+      const problem = await dup.removeVersions(group, removals, kept);
+      if (problem) void notify('Not everything was removed', problem);
+    });
+  };
+  return (
+    <>
+      <SheetHead
+        name={group.name}
+        text={`${all} versions in ${playlistId ? data.playlistName(playlistId) : `${new Set(rows.map((r) => r.id)).size} playlists`}`}
+      />
+      {listen.error ? (
+        <View style={{ marginBottom: 10 }}>
+          <Banner text={listen.error} color={colors.danger} onClose={listen.clearError} />
+        </View>
+      ) : null}
+      <ScrollView style={{ flexShrink: 1 }}>
+        <Keep />
+        {rows.map(({ key, id, recording }) => {
+          const on = !unticked.includes(key);
+          return (
+            <Pressable
+              key={key}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: on, disabled: busy }}
+              accessibilityLabel={`Keep ${artistsOf(recording)}${playlistId ? '' : ` in ${data.playlistName(id)}`}`}
+              disabled={busy}
+              onPress={() => setUnticked((prev) => (on ? [...prev, key] : prev.filter((k) => k !== key)))}
+            >
+              <VersionRow
+                version={copyIn(recording, id)}
+                detail={playlistId ? undefined : data.playlistName(id)}
+                listen={listen}
+              >
+                <Text
+                  style={{ width: 24, textAlign: 'center', color: on ? colors.accent : colors.muted, fontSize: 20 }}
+                >
+                  {on ? '☑' : '☐'}
+                </Text>
+              </VersionRow>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      <View style={{ gap: 10, marginTop: 10 }}>
+        {out.length ? (
+          <>
+            <Button title={busy ? 'Removing…' : removeTitle} disabled={busy} onPress={() => void remove()} />
+            {kept.length && different.length < all ? (
+              <Button
+                kind="ghost"
+                title={
+                  different.length === 1
+                    ? 'The unticked one is a different song'
+                    : 'The unticked ones are different songs'
+                }
+                disabled={busy}
+                onPress={() => {
+                  dup.notThisSong(group, different);
+                  onDecided();
+                }}
+              />
+            ) : null}
+            <Text style={[styles.muted, { textAlign: 'center' }]}>
+              Removing changes your playlist{removals.length === 1 ? '' : 's'} in Spotify.
+            </Text>
+          </>
+        ) : (
+          <>
+            <Button
+              title={group.kept ? 'Show this song again' : `Keep all ${all} and don’t show again`}
+              onPress={() => {
+                dup.keepVersions(group, !group.kept);
+                onDecided();
+              }}
+            />
+            <Text style={[styles.muted, { textAlign: 'center' }]}>
+              {group.kept ? 'You kept all versions, so this song is hidden. ' : ''}Untick a version to remove it, or if
+              it’s a different song.
+            </Text>
+          </>
+        )}
+      </View>
     </>
   );
 }

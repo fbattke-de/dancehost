@@ -139,6 +139,8 @@ interface PartyValue {
   loadDevices: () => Promise<void>;
   play: () => Promise<void>;
   pause: () => Promise<void>;
+  /** Pauses if Spotify, asked now, plays this song. True once it does play it; problems are not reported. */
+  pauseSong: (uri: string) => Promise<boolean>;
   skip: () => Promise<void>;
   restart: () => Promise<void>;
   /** "End party" mode: stop after n more songs, or null to cancel. */
@@ -1732,6 +1734,17 @@ export function PartyProvider({ children }: { children: React.ReactNode }) {
         }
       }),
     pause: () => guarded(pausePlayer),
+    pauseSong: async (uri) => {
+      try {
+        const pb = await player.playback();
+        if (!pb?.isPlaying || pb.trackUri !== uri) return false;
+        actionAt.current = Date.now();
+        await pausePlayer();
+      } catch {
+        return false;
+      }
+      return true;
+    },
     restart: () =>
       guarded(async () => {
         goLive(partyRef.current.id);

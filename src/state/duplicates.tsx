@@ -1,12 +1,15 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   findDuplicates,
   withAnswer,
+  withVersionAnswer,
   withoutCopies,
   type Answers,
   type Duplicates,
+  type Recording,
   type SongList,
   type Version,
+  type VersionGroup,
 } from '../engine/duplicates';
 import { takeOverBpm } from '../lib/bpm';
 import { SpotifyError, type PlaylistInfo } from '../lib/spotify';
@@ -15,6 +18,14 @@ import { useAuth } from './auth';
 import { useData, usePersisted } from './data';
 import { restoreKeys } from '../engine/restore';
 import { dismissUndo, offerUndo } from './undo';
+
+/** Versions of a song to take out of a playlist. */
+export interface Removal {
+  playlistId: string;
+  versions: Version[];
+}
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** What the last check found, for the Playlists tab (also after a restart). */
 interface Summary {
@@ -40,6 +51,15 @@ interface DuplicatesValue {
   answer: (a: Version[], b: Version[], answer: 'same' | 'different') => void;
   /** Takes versions out of a playlist in Spotify; the kept one (stays once) takes over tags and tempo. */
   remove: (playlistId: string, remove: Version[], keep?: Version) => Promise<void>;
+  /** Keep all versions of a song and don't show them again; keep false: show them again. */
+  keepVersions: (group: VersionGroup, keep: boolean) => void;
+  /** These recordings are other songs than the rest of the group. */
+  notThisSong: (group: VersionGroup, different: Recording[]) => void;
+  /**
+   * Takes versions of a song out of playlists and remembers that the kept ones stay. Returns what
+   * went wrong if only some playlists could be changed; fails if none could.
+   */
+  removeVersions: (group: VersionGroup, removals: Removal[], kept: Recording[]) => Promise<string | null>;
 }
 
 const Context = createContext<DuplicatesValue | null>(null);
@@ -109,8 +129,10 @@ export function DuplicatesProvider({ children }: { children: React.ReactNode }) 
   useEffect(() => {
     if (!found) return;
     const perPlaylist: Record<string, number> = {};
-    for (const i of found.inside) perPlaylist[i.playlistId] = (perPlaylist[i.playlistId] ?? 0) + 1;
-    const { inside, across, unsure } = found;
+    const inside = [...found.inside, ...found.insideVersions.filter((i) => !i.group.kept)];
+    const across = [...found.across, ...found.acrossVersions.filter((g) => !g.kept)];
+    for (const i of inside) perPlaylist[i.playlistId] = (perPlaylist[i.playlistId] ?? 0) + 1;
+    const { unsure } = found;
     setSummary(() => ({
       userId,
       inside: inside.length,
@@ -120,25 +142,38 @@ export function DuplicatesProvider({ children }: { children: React.ReactNode }) 
     }));
   }, [found, userId, setSummary]);
 
-  const answer = useCallback(
-    (a: Version[], b: Version[], is: 'same' | 'different') => {
-      let before: Answers = {};
-      let after: Answers = {};
-      setAnswers((prev) => {
-        before = prev;
-        return (after = withAnswer(prev, a, b, is));
-      });
-      offerUndo(`“${a[0].track.name}”: ${is === 'same' ? 'same song' : 'different songs'}`, () =>
-        setAnswers((now) => restoreKeys(now, before, after)),
-      );
-    },
-    [setAnswers],
-  );
+  /** Changes the answers; returns how to take just this change back. */
+  const changeAnswers = (change: (prev: Answers) => Answers) => {
+    let before: Answers = {};
+    let after: Answers = {};
+    setAnswers((prev) => {
+      before = prev;
+      return (after = change(prev));
+    });
+    return () => setAnswers((now) => restoreKeys(now, before, after));
+  };
 
-  const remove = async (playlistId: string, versions: Version[], keep?: Version) => {
+  const answer = (a: Version[], b: Version[], is: 'same' | 'different') =>
+    void offerUndo(
+      `“${a[0].track.name}”: ${is === 'same' ? 'same song' : 'different songs'}`,
+      changeAnswers((prev) => withAnswer(prev, a, b, is)),
+    );
+
+  const keepVersions = ({ name, recordings }: VersionGroup, keep: boolean) =>
+    void offerUndo(
+      keep ? `“${name}”: kept all ${recordings.length} versions` : `“${name}” is shown again`,
+      changeAnswers((prev) => withVersionAnswer(prev, recordings, recordings, keep ? 'kept' : null)),
+    );
+
+  const notThisSong = ({ name, recordings }: VersionGroup, different: Recording[]) =>
+    void offerUndo(
+      `“${name}”: ${different.length === 1 ? 'one is a different song' : `${different.length} are different songs`}`,
+      changeAnswers((prev) => withVersionAnswer(prev, different, recordings, 'different')),
+    );
+
+  /** Takes songs out of one playlist; returns how to put them back. */
+  const takeOut = async (playlistId: string, versions: Version[], keep?: Version) => {
     const ids = versions.map((v) => v.track.id);
-    // An older removal is not offered any more while this one runs.
-    dismissUndo();
     const removed = await client.removeCopies(playlistId, ids, keep?.track.id);
     const undos: (() => void)[] = [];
     if (keep) {
@@ -154,13 +189,57 @@ export function DuplicatesProvider({ children }: { children: React.ReactNode }) 
     data.songsRemoved(playlistId, count);
     const inScan = scan?.lists.find((l) => l.id === playlistId);
     setScan((s) => s && { ...s, lists: withoutCopies(s.lists, playlistId, ids, keep?.track.id) });
-    offerUndo(`Removed from “${data.playlistName(playlistId)}”`, async () => {
+    return async () => {
       // Nothing else goes back if Spotify doesn't take the songs.
       await client.restoreCopies(removed);
       for (const undo of undos) undo();
       data.songsRemoved(playlistId, -count);
       setScan((s) => s && { ...s, lists: s.lists.map((l) => (l.id === playlistId && inScan ? inScan : l)) });
-    });
+    };
+  };
+
+  const remove = async (playlistId: string, versions: Version[], keep?: Version) => {
+    // An older removal is not offered any more while this one runs.
+    dismissUndo();
+    offerUndo(`Removed from “${data.playlistName(playlistId)}”`, await takeOut(playlistId, versions, keep));
+  };
+
+  const removeVersions = async ({ name }: VersionGroup, removals: Removal[], kept: Recording[]) => {
+    dismissUndo();
+    const done: { playlist: string; undo: () => Promise<void> }[] = [];
+    const failed: string[] = [];
+    let reason = '';
+    for (const { playlistId, versions } of removals) {
+      const playlist = `“${data.playlistName(playlistId)}”`;
+      try {
+        done.push({ playlist, undo: await takeOut(playlistId, versions) });
+      } catch (e) {
+        failed.push(playlist);
+        reason = message(e);
+      }
+    }
+    if (!done.length) throw new Error(reason);
+    const where = (names: string[]) => names.join(', ');
+    const forget = changeAnswers((prev) => withVersionAnswer(prev, kept, kept, 'kept'));
+    offerUndo(
+      done.length === 1 ? `Removed from ${done[0].playlist}` : `“${name}”: removed from ${done.length} playlists`,
+      async () => {
+        const missing: string[] = [];
+        let why = '';
+        for (const { playlist, undo } of done)
+          try {
+            await undo();
+          } catch (e) {
+            missing.push(playlist);
+            why = message(e);
+          }
+        if (missing.length < done.length) forget();
+        if (missing.length) throw new Error(`Not put back in ${where(missing)}: ${why}`);
+      },
+    );
+    return failed.length
+      ? `Removed from ${where(done.map((d) => d.playlist))}, but not from ${where(failed)}: ${reason}`
+      : null;
   };
 
   const value: DuplicatesValue = {
@@ -176,6 +255,9 @@ export function DuplicatesProvider({ children }: { children: React.ReactNode }) 
     check,
     answer,
     remove,
+    keepVersions,
+    notThisSong,
+    removeVersions,
   };
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

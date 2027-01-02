@@ -4,6 +4,7 @@ import {
   findDuplicates,
   mergeDuplicateChoices,
   withAnswer,
+  withVersionAnswer,
   withoutCopies,
   type Answers,
   type SongList,
@@ -115,4 +116,138 @@ test('export files: answers and playlists left out are read, damaged parts left 
     source: null,
     targetId: null,
   });
+});
+
+const pairOf = (a: string, b: string, artist = 'Count Basie', sec = 205) =>
+  find([list('A', tr('a', a, 'Count Basie', 200, 'X1'), tr('b', b, artist, sec, 'X2'))]);
+const isSimilar = (a: string, b: string) => pairOf(a, b).unsure[0]?.why === 'title';
+
+test('nearly the same title by the same artist is for the user to decide', () => {
+  for (const [a, b] of [
+    ["Stompin' at the Savoy", 'Stomping at the Savoy'],
+    ["Don't Be That Way", 'Dont Be That Way'],
+    ['Salt & Pepper', 'Salt and Pepper'],
+    ['Lavender Coffin', 'Lavendar Coffin'],
+    ['Shiny Stockings', 'Shiny Stokcings'],
+    ['Flat Foot Floogie', 'Flat Foot Floogie (The Floy Floy)'],
+    ["(I Can't Get No) Satisfaction", 'Satisfaction'],
+    ["One O'Clock Jump", '1 O’Clock Jump'],
+    ['Jam, Pt. 2', 'Jam (Part II)'],
+  ])
+    assert.ok(isSimilar(a, b), `${a} / ${b}`);
+  for (const [a, b] of [
+    ['Blue', 'Blues'],
+    ['Opus One', 'Opus Two'],
+    ['Night Session 1', 'Night Session 2'],
+    ['Jam, Pt. I', 'Jam, Pt. II'],
+    ['Jumpin at the Woodside', 'Jumpin at the Woodside - Live'],
+    ['Jumpin at the Woodside', 'Jumpin at the Woodside (Live) - 2011 Remaster'],
+    ['Jumpin at the Woodside', 'Jumpin at the Woodside (Alternate Take)'],
+    ['Lester Leaps In (Take 1)', 'Lester Leaps In (Take 2)'],
+    ['Corner Pocket', 'Corner Pocket (Instrumental)'],
+    ['Corner Pocket', 'Corner Pocket (Reprise)'],
+    ['Every Day', 'Every Night'],
+  ])
+    assert.equal(pairOf(a, b).unsure.length, 0, `${a} / ${b}`);
+  assert.equal(pairOf('Lavender Coffin', 'Lavendar Coffin', 'Count Basie', 221).unsure.length, 0, 'too far apart');
+  const d = find([list('A', tr('a', 'Lavender Coffin', 'X', 200), tr('b', 'Lavendar Coffin', 'X', 200))]);
+  const { a, b } = d.unsure[0];
+  const lists = [list('A', a.versions[0].track, b.versions[0].track)];
+  assert.equal(find(lists, withAnswer({}, a.versions, b.versions, 'different')).unsure.length, 0);
+  assert.equal(find(lists, withAnswer({}, a.versions, b.versions, 'same')).inside.length, 1);
+});
+
+const fever = (id: string, artist: string, name = 'Fever', sec = 200) => tr(id, name, artist, sec, `F${id}`);
+const peggy = fever('p', 'Peggy Lee');
+const ella = fever('e', 'Ella Fitzgerald', 'Fever - Remastered', 300);
+const ray = fever('r', 'Ray Charles', 'Fever (You Give Me)', 150);
+const elvis = fever('v', 'Elvis Presley');
+const who = (g: { recordings: { versions: { track: Track }[] }[] }) =>
+  g.recordings.map((r) => r.versions[0].track.id).join('');
+
+test('the same song by different artists is a group of versions', () => {
+  const d = find([list('A', peggy, ella, shiny), list('B', ray)]);
+  assert.deepEqual(
+    d.insideVersions.map((i) => [i.playlistId, who(i.group), i.group.artists]),
+    [['A', 'ep', 2]],
+  );
+  assert.deepEqual(
+    d.acrossVersions.map((g) => [who(g), g.artists, g.name, g.kept]),
+    [['epr', 3, 'Fever', false]],
+  );
+  assert.deepEqual([d.inside.length, d.across.length, d.unsure.length], [0, 0, 0]);
+  const alone = find([list('A', peggy, ella)]);
+  assert.deepEqual([alone.insideVersions.length, alone.acrossVersions.length], [1, 0], 'not repeated across');
+  const live = find([list('A', peggy, fever('l', 'Ella Fitzgerald', 'Fever - Live'))]);
+  assert.equal(live.insideVersions.length, 0);
+  const related = find([list('A', shiny, tr('o', 'Shiny Stockings', 'Count Basie Orchestra', 250, 'O'))]);
+  assert.equal(related.insideVersions.length, 0, 'the same artist');
+  const typo = find([
+    list('A', tr('1', 'Honeysuckle Rose', 'Fats Waller', 200), tr('2', 'Honeysukle Rose', 'Lena Horne', 180)),
+    list('B', tr('3', 'Blue', 'X', 200), tr('4', 'Blues', 'Y', 200)),
+  ]);
+  assert.deepEqual(
+    typo.insideVersions.map((i) => who(i.group)),
+    ['12'],
+  );
+  assert.equal(find([list('A', peggy, { ...ella, artists: [] })]).insideVersions.length, 0, 'artist unknown');
+});
+
+test('kept versions come back when another one is added, a different song stays out', () => {
+  const two = [list('A', peggy, ella)];
+  const { recordings } = find(two).insideVersions[0].group;
+  const kept = withVersionAnswer({}, recordings, recordings, 'kept');
+  assert.equal(find(two, kept).insideVersions[0].group.kept, true);
+  assert.equal(find([list('B', peggy), list('C', ella)], kept).acrossVersions[0].kept, true, 'in any playlist');
+  assert.equal(find([list('A', peggy, ella, ray)], kept).insideVersions[0].group.kept, false);
+  const copy = fever('p2', 'Peggy Lee');
+  assert.equal(find([list('A', peggy, ella, copy)], kept).insideVersions[0].group.kept, true, 'only another copy');
+  assert.deepEqual(withVersionAnswer(kept, recordings, recordings, null), {});
+
+  const three = find([list('A', peggy, ella, ray)]).insideVersions[0].group.recordings;
+  const rays = three.filter((r) => r.versions[0].track.id === 'r');
+  const split = withVersionAnswer({}, rays, three, 'different');
+  assert.deepEqual(
+    find([list('A', ray, peggy, ella, elvis)], split).insideVersions.map((i) => who(i.group)),
+    ['evp'],
+  );
+  assert.equal(find([list('A', peggy, ray)], split).insideVersions.length, 0);
+});
+
+test('"not the same recording" says nothing about versions, and the other way round', () => {
+  const long = fever('q', 'Peggy Lee', 'Fever', 212);
+  const lists = [list('A', peggy, long, ella)];
+  const d = find(lists);
+  const { a, b } = d.unsure[0];
+  const answers = withAnswer({}, a.versions, b.versions, 'different');
+  const g = find(lists, answers).insideVersions[0].group;
+  assert.deepEqual([g.recordings.length, g.artists], [3, 2]);
+  const kept = withVersionAnswer(answers, g.recordings, g.recordings, 'kept');
+  assert.equal(find(lists, kept).unsure.length, 0);
+  assert.equal(find(lists, withVersionAnswer({}, g.recordings, g.recordings, 'kept')).unsure.length, 1);
+});
+
+test('choices about versions are in the export file; damaged ones are left out', async () => {
+  const { parseDuplicateChoices } = await import('./duplicates');
+  const answers = { 'song:a|b': 'kept', 'song:a|c': 'different', 'a|b': 'same' };
+  assert.deepEqual(parseDuplicateChoices({ answers, skipped: [] })?.answers, answers);
+  const bad = { 'song:a|b': 'same', 'a|b': 'kept', 'song:a': 'kept' };
+  assert.deepEqual(parseDuplicateChoices({ answers: bad, skipped: [] })?.answers, {});
+});
+
+test('a big library is checked quickly', () => {
+  const words = 'swing blue jump night rhythm moon river lady boogie train corner sugar honey stomp basie'.split(' ');
+  const tracks = Array.from({ length: 12_000 }, (_, i) =>
+    tr(
+      `t${i}`,
+      [i % 15, (i * 7) % 13, (i * 11) % 14, i % 11].map((n) => words[n]).join(' ') + (i % 3 ? '' : 's'),
+      `Band ${i % 400}`,
+      120 + (i % 200),
+      `Z${i}`,
+    ),
+  );
+  const at = performance.now();
+  find([list('A', ...tracks)]);
+  const ms = performance.now() - at;
+  assert.ok(ms < 5_000, `${Math.round(ms)} ms`);
 });

@@ -1,10 +1,12 @@
 import { artistKeys, normalizeTitle } from './songKey';
+import { groupByTitle, nearlySameTitle, readTitle } from './titles';
 import type { Track } from './types';
 
 /**
  * Finds the same recording more than once in the user's playlists. Spotify gives apps no audio, so
  * recordings are compared by their code (ISRC) and by title, main artist and length. Pairs these
- * can't settle are "unsure": the user listens and answers.
+ * can't settle are "unsure": the user listens and answers. The same song by different artists is a
+ * group of versions: the user keeps them all or removes some.
  */
 
 /** Copies of one recording differ by a little silence at most. */
@@ -20,8 +22,11 @@ export interface SongList {
   tracks: Track[];
 }
 
-/** The user's answers, by pairKey. */
-export type Answers = Record<string, 'same' | 'different'>;
+/**
+ * The user's answers. By pairKey: whether two tracks are the same recording. By versionKey: whether
+ * all versions of a song are kept, or the two are different songs with the same title.
+ */
+export type Answers = Record<string, 'same' | 'different' | 'kept'>;
 
 /** One Spotify track and the playlists it is in (a playlist appears twice if the track does). */
 export interface Version {
@@ -40,9 +45,20 @@ export interface UnsurePair {
   key: string;
   a: Recording;
   b: Recording;
-  why: 'length' | 'artist';
+  why: 'length' | 'artist' | 'title';
   /** How far the lengths are apart. */
   diffMs: number;
+}
+
+/** One song in recordings by different artists. */
+export interface VersionGroup {
+  key: string;
+  name: string;
+  recordings: Recording[];
+  /** How many different artists; "Count Basie" and "Count Basie Orchestra" are one. */
+  artists: number;
+  /** The user decided to keep all of them. */
+  kept: boolean;
 }
 
 export interface Duplicates {
@@ -50,6 +66,10 @@ export interface Duplicates {
   inside: { playlistId: string; recording: Recording }[];
   /** Recordings that are in several playlists. */
   across: Recording[];
+  /** Songs with two or more versions in one playlist (only those versions), one entry per playlist. */
+  insideVersions: { playlistId: string; group: VersionGroup }[];
+  /** Songs whose versions are in several playlists. */
+  acrossVersions: VersionGroup[];
   unsure: UnsurePair[];
 }
 
@@ -63,6 +83,9 @@ export function pairKey(a: Track, b: Track): string {
   const byCode = code(a) && code(b) && code(a) !== code(b);
   return (byCode ? [code(a)!, code(b)!] : [a.id, b.id]).sort().join('|');
 }
+
+/** Where the answers about versions of a song are stored: apart from those about recordings. */
+const versionKey = (a: Track, b: Track) => `song:${pairKey(a, b)}`;
 
 /** "Count Basie" and "Count Basie Orchestra", or a shared second artist. */
 function relatedArtists(a: Track, b: Track): boolean {
@@ -79,9 +102,11 @@ function compare(a: Track, b: Track, answers: Answers): Relation {
   const diff = Math.abs(a.durationMs - b.durationMs);
   if (code(a) && code(a) === code(b))
     return diff <= CODE_LENGTH_MS ? { is: 'same', by: 'code' } : { is: 'unsure', why: 'length' };
-  if (diff > MAYBE_LENGTH_MS || normalizeTitle(a.name) !== normalizeTitle(b.name)) return null;
-  if (artistKeys(a)[0] === artistKeys(b)[0])
-    return diff <= SAME_LENGTH_MS ? { is: 'same', by: 'title' } : { is: 'unsure', why: 'length' };
+  if (diff > MAYBE_LENGTH_MS) return null;
+  const sameArtist = artistKeys(a)[0] === artistKeys(b)[0];
+  if (normalizeTitle(a.name) !== normalizeTitle(b.name))
+    return sameArtist && nearlySameTitle(readTitle(a.name), readTitle(b.name)) ? { is: 'unsure', why: 'title' } : null;
+  if (sameArtist) return diff <= SAME_LENGTH_MS ? { is: 'same', by: 'title' } : { is: 'unsure', why: 'length' };
   return diff <= SAME_LENGTH_MS && relatedArtists(a, b) ? { is: 'unsure', why: 'artist' } : null;
 }
 
@@ -94,7 +119,7 @@ export function findDuplicates(lists: SongList[], answers: Answers): Duplicates 
       else versions.set(track.id, { track, playlistIds: [list.id] });
     }
 
-  // Only tracks that share a code or a title need comparing.
+  // Only tracks that share a code, a title or (for similar titles) the main artist need comparing.
   const buckets = new Map<string, Version[]>();
   const put = (key: string, v: Version) => {
     const list = buckets.get(key);
@@ -106,11 +131,32 @@ export function findDuplicates(lists: SongList[], answers: Answers): Duplicates 
     const title = normalizeTitle(v.track.name);
     if (title) put(`title:${title}`, v);
   }
+  const byArtist = new Map<string, Version[]>();
+  for (const v of versions.values()) {
+    const artist = artistKeys(v.track)[0];
+    if (!artist) continue;
+    const list = byArtist.get(artist);
+    if (list) list.push(v);
+    else byArtist.set(artist, [v]);
+  }
   const pairs: { a: Version; b: Version; rel: NonNullable<Relation> }[] = [];
   for (const list of buckets.values())
     for (let i = 0; i < list.length; i++)
       for (let j = i + 1; j < list.length; j++) {
         const rel = compare(list[i].track, list[j].track, answers);
+        if (rel) pairs.push({ a: list[i], b: list[j], rel });
+      }
+
+  for (const list of byArtist.values())
+    for (let i = 0; i < list.length; i++)
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i].track;
+        const b = list[j].track;
+        if (Math.abs(a.durationMs - b.durationMs) > MAYBE_LENGTH_MS) continue;
+        if (code(a) && code(a) === code(b)) continue; // compared above, like those with the same title
+        if (!nearlySameTitle(readTitle(a.name), readTitle(b.name))) continue;
+        if (normalizeTitle(a.name) === normalizeTitle(b.name)) continue;
+        const rel = compare(a, b, answers);
         if (rel) pairs.push({ a: list[i], b: list[j], rel });
       }
 
@@ -151,7 +197,79 @@ export function findDuplicates(lists: SongList[], answers: Answers): Duplicates 
     if (x === y || unsure.has(key) || apart(x, y)) continue;
     unsure.set(key, { key, a: x, b: y, why: rel.why, diffMs: Math.abs(a.track.durationMs - b.track.durationMs) });
   }
-  return { inside, across, unsure: [...unsure.values()].sort((p, q) => byTitle(p.a, q.a)) };
+  return {
+    inside,
+    across,
+    ...findVersions(lists, recordings, answers),
+    unsure: [...unsure.values()].sort((p, q) => byTitle(p.a, q.a)),
+  };
+}
+
+/** Is there this answer for two recordings of a song? One pair of their tracks is enough. */
+const answered = (answers: Answers, x: Recording, y: Recording, answer: 'kept' | 'different') =>
+  x.versions.some((v) => y.versions.some((w) => answers[versionKey(v.track, w.track)] === answer));
+
+/** How many of the recordings are by artists that have nothing to do with each other. */
+function countArtists(recordings: Recording[]): number {
+  const found: Track[] = [];
+  // Those with the fewest artists first: a duet of two singers is not a third artist.
+  const tracks = recordings.map((r) => r.versions[0].track).sort((a, b) => a.artists.length - b.artists.length);
+  for (const t of tracks) if (!found.some((f) => relatedArtists(f, t))) found.push(t);
+  return found.length;
+}
+
+/** The recordings as versions of one song, or null if they are all by the same artist. */
+function asVersions(recordings: Recording[], answers: Answers): VersionGroup | null {
+  const artists = countArtists(recordings);
+  if (artists < 2) return null;
+  const names = recordings.map((r) => r.versions[0].track.name);
+  const artist = (r: Recording) => r.versions[0].track.artists.join(', ');
+  return {
+    key: `song:${recordings.map((r) => r.key).sort()[0]}`,
+    // The plain title, without "Remastered" and the like.
+    name: names.reduce((a, b) => (b.length < a.length ? b : a)),
+    recordings: [...recordings].sort((x, y) => artist(x).localeCompare(artist(y), undefined, { sensitivity: 'base' })),
+    artists,
+    kept: recordings.every((x, i) => recordings.slice(i + 1).every((y) => answered(answers, x, y, 'kept'))),
+  };
+}
+
+function findVersions(
+  lists: SongList[],
+  recordings: Recording[],
+  answers: Answers,
+): Pick<Duplicates, 'insideVersions' | 'acrossVersions'> {
+  const named = recordings.filter((r) => artistKeys(r.versions[0].track).length);
+  const songs = groupByTitle(
+    named.map((r) => ({ item: r, names: [...new Set(r.versions.map((v) => v.track.name))] })),
+  ).flatMap((group) => (countArtists(group) < 2 ? [] : splitDifferent(group, answers)));
+  const all = songs.flatMap((s) => asVersions(s, answers) ?? []);
+  const byName = (x: VersionGroup, y: VersionGroup) => x.name.localeCompare(y.name, undefined, { sensitivity: 'base' });
+  all.sort(byName);
+  const insideVersions: Duplicates['insideVersions'] = [];
+  for (const list of lists)
+    for (const song of all) {
+      const here = song.recordings.filter((r) => copiesIn(r, list.id));
+      const group = here.length > 1 && asVersions(here, answers);
+      if (group) insideVersions.push({ playlistId: list.id, group: { ...group, name: song.name, key: song.key } });
+    }
+  const playlists = (g: VersionGroup) =>
+    new Set(g.recordings.flatMap((r) => r.versions.flatMap((v) => v.playlistIds))).size;
+  return { insideVersions, acrossVersions: all.filter((g) => playlists(g) > 1) };
+}
+
+/** Takes the songs out that the user said are different ones. */
+function splitDifferent(recordings: Recording[], answers: Answers): Recording[][] {
+  const differs = (x: Recording, y: Recording) => answered(answers, x, y, 'different');
+  const marks = new Map(recordings.map((x) => [x, recordings.filter((y) => y !== x && differs(x, y)).length]));
+  const out: Recording[][] = [];
+  // The one that differs from the most comes last, so that a version added later joins the others.
+  for (const x of [...recordings].sort((a, b) => marks.get(a)! - marks.get(b)!)) {
+    const fitting = out.filter((g) => !g.some((y) => differs(x, y))).sort((a, b) => b.length - a.length);
+    if (fitting.length) fitting[0].push(x);
+    else out.push([x]);
+  }
+  return out.filter((g) => g.length > 1);
 }
 
 /** How often a recording is in a playlist. */
@@ -163,6 +281,27 @@ export function copiesIn(r: Recording, playlistId: string): number {
 export function withAnswer(answers: Answers, a: Version[], b: Version[], answer: 'same' | 'different'): Answers {
   const out = { ...answers };
   for (const x of a) for (const y of b) out[pairKey(x.track, y.track)] = answer;
+  return out;
+}
+
+/** Stores an answer for each of the recordings and every other one; null takes "kept" back. */
+export function withVersionAnswer(
+  answers: Answers,
+  recordings: Recording[],
+  others: Recording[],
+  answer: 'kept' | 'different' | null,
+): Answers {
+  const out = { ...answers };
+  for (const x of recordings)
+    for (const y of others) {
+      if (x === y) continue;
+      for (const v of x.versions)
+        for (const w of y.versions) {
+          const key = versionKey(v.track, w.track);
+          if (answer) out[key] = answer;
+          else delete out[key];
+        }
+    }
   return out;
 }
 
@@ -186,7 +325,11 @@ export function parseDuplicateChoices(v: unknown): DuplicateChoices | undefined 
   const { answers, skipped } = v as { answers?: unknown; skipped?: unknown };
   const pairs = answers && typeof answers === 'object' && !Array.isArray(answers) ? Object.entries(answers) : [];
   return {
-    answers: Object.fromEntries(pairs.filter(([k, a]) => k.includes('|') && (a === 'same' || a === 'different'))),
+    answers: Object.fromEntries(
+      pairs.filter(
+        ([k, a]) => k.includes('|') && (a === 'different' || a === (k.startsWith('song:') ? 'kept' : 'same')),
+      ),
+    ),
     skipped: Array.isArray(skipped) ? skipped.filter((id): id is string => typeof id === 'string' && !!id) : [],
   };
 }

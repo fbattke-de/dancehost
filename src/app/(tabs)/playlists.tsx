@@ -95,7 +95,7 @@ export default function PlaylistsScreen() {
           <Text style={styles.muted}>›</Text>
         </View>
         {!summary ? (
-          <Text style={styles.muted}>Find the same recording more than once, also from different albums.</Text>
+          <Text style={styles.muted}>Find the same song more than once, also by different artists.</Text>
         ) : summary.inside + summary.across + summary.unsure === 0 ? (
           <Text style={styles.muted}>None found</Text>
         ) : (

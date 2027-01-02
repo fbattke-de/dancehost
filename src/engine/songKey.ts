@@ -18,15 +18,18 @@ function lettersOnly(s: string): string {
   return s.replace(OTHER_SCRIPT.test(s) ? /[^\p{L}\p{M}\p{N}]+/gu : /[^a-z0-9]+/g, ' ').trim();
 }
 
+/** The text of a bracket names the release or a guest, not the song: "Remastered", "feat. X". In lower case. */
+export function isReleaseNote(inner: string): boolean {
+  return VERSION_WORDS.test(inner) || /^\s*(feat|ft|with)\.?\s/.test(inner);
+}
+
 /** Normalizes a song title so that re-releases of the same recording compare equal. */
 export function normalizeTitle(title: string): string {
   let t = stripDiacritics(title).toLowerCase();
   // Remove " - 2011 Remaster" style suffixes and "(Remastered)" style parentheses
   // that only describe the release, not the recording.
   t = t.replace(/\s+-\s+([^-]*)$/g, (m, suffix: string) => (VERSION_WORDS.test(suffix) ? '' : m));
-  t = t.replace(/[([]([^)\]]*)[)\]]/g, (m, inner: string) =>
-    VERSION_WORDS.test(inner) || /^\s*(feat|ft|with)\.?\s/.test(inner) ? '' : m,
-  );
+  t = t.replace(/[([]([^)\]]*)[)\]]/g, (m, inner: string) => (isReleaseNote(inner) ? '' : m));
   return lettersOnly(t);
 }
 
